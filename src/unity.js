@@ -202,4 +202,4 @@ function loadI18n(file) {
   };
 }
 
-module.exports = { openBundle, openSerialized, readObject, loadTable, loadI18n };
+module.exports = { lz4, openBundle, openSerialized, readObject, loadTable, loadI18n };

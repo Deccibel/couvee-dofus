@@ -4,7 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { Worker } = require('worker_threads');
-const { findGame, FORMAT } = require('./gamedata');
+const { findGame, FORMAT, SA } = require('./gamedata');
+const assets = require('./assets');
 const updater = require('./updater');
 
 const TEST = !!process.env.COUVEE_TEST;
@@ -34,18 +35,18 @@ function saveState(s) {
 }
 
 // --- données du jeu ------------------------------------------------------------
-let db = null, icons = null, cacheDir = null;
+let db = null, images = null, cacheDir = null, saDir = null;
 const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch, d); };
 function openCache(dir) {
   const j = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'));
   if (j.format !== FORMAT) throw new Error('ancien format');
-  icons = null; cacheDir = dir; return j;
+  images = null; cacheDir = dir; return j;
 }
 async function loadGame() {
   const base = path.join(UD, 'jeu');
   const g = findGame(state.settings.gameDir);
   if (g) {
-    const out = path.join(base, `${g.version}-${FORMAT}`);
+    saDir = path.join(g.dir, ...SA); const out = path.join(base, `${g.version}-${FORMAT}`);
     try { return { db: (db = openCache(out)), dir: g.dir }; } catch {}
     try {
       await new Promise((ok, ko) => {
@@ -64,13 +65,12 @@ async function loadGame() {
   return old ? { db: (db = old), dir: null } : { error: 'Dofus est introuvable sur cet ordinateur.', dir: null };
 }
 function lastCache(base) { try { for (const d of fs.readdirSync(base).sort().reverse()) { try { return openCache(path.join(base, d)); } catch {} } } catch {} return null; }
-function iconData(ids) {
-  if (!cacheDir) return {};
-  if (!icons) { try { icons = { i: JSON.parse(fs.readFileSync(path.join(cacheDir, 'icons.json'), 'utf8')), b: fs.readFileSync(path.join(cacheDir, 'icons.bin')) }; } catch { icons = { i: {}, b: Buffer.alloc(0) }; } }
-  const out = {};
-  for (const id of ids.slice(0, 400)) { const e = icons.i[id]; if (e) out[id] = { w: e[1], h: e[2], d: new Uint8Array(icons.b.subarray(e[0], e[0] + e[1] * e[2])) }; }
-  return out;
+function readImages(keys) {
+  if (!cacheDir || !saDir) return {};
+  if (!images) { try { images = assets.reader(saDir, JSON.parse(fs.readFileSync(path.join(cacheDir, 'images.json'), 'utf8'))); } catch { images = () => null; } }
+  const out = {}; for (const k of keys.slice(0, 120)) out[k] = images(String(k)); return out;
 }
+function fonts() { try { return JSON.parse(fs.readFileSync(path.join(cacheDir, 'fonts.json'), 'utf8')); } catch { return {}; } }
 
 // --- lecture de l'écran (facultative) -----------------------------------------------
 const HELPER = app.isPackaged ? path.join(process.resourcesPath, 'ecran.exe') : path.join(__dirname, '..', 'native', 'bin', 'ecran.exe');
@@ -86,16 +86,17 @@ function startHelper() {
 }
 function ask(cmd) { startHelper(); return new Promise(ok => { waiting.push(ok); helper.stdin.write(cmd + '\n'); }); }
 function stopHelper() { if (helper) { try { helper.stdin.write('quit\n'); } catch {} } }
-let mode = 'off'; // off | chat | import
+let mode = 'off'; // off | title (nom de la fenêtre seulement) | chat | import
 function setMode(m) {
   mode = m; clearTimeout(timer); timer = null;
   if (m === 'off') { stopHelper(); return; }
+  let n = 0; if (m === 'import') ask('fresh');
   const tick = async () => {
-    const my = mode; const z = state.settings.zone === 'all' || my === 'import' ? '0 0 100 100' : '0 45 48 55';
-    const r = await ask(`scan ${z}`);
+    const my = mode; const full = my === 'import' || state.settings.zone === 'all' || ++n % 3 === 0; // une lecture sur trois couvre toute la fenêtre (niveau)
+    const r = await ask(my === 'title' ? 'info' : `scan ${full ? '0 0 100 100' : '0 45 48 55'}`);
     if (mode !== my) return;
     send('scan', { mode: my, ...r });
-    timer = setTimeout(tick, my === 'import' ? 900 : r.game ? 3500 : 12000);
+    timer = setTimeout(tick, my === 'import' ? 700 : my === 'title' ? (r.game ? 10000 : 5000) : r.game ? 3000 : 8000);
   };
   tick();
 }
@@ -120,7 +121,7 @@ function createWindow() {
   Menu.setApplicationMenu(null);
   const b = state.settings.bounds || { width: 1240, height: 820 };
   win = new BrowserWindow({
-    ...b, minWidth: 900, minHeight: 620, show: false, backgroundColor: '#14211f', title: 'Couvée', icon: path.join(__dirname, '..', 'assets', 'icon.ico'),
+    ...b, minWidth: 900, minHeight: 620, show: false, backgroundColor: '#1b1d32', title: 'Couvée', titleBarStyle: 'hidden', titleBarOverlay: { color: '#474563', symbolColor: '#ffffff', height: 43 }, icon: path.join(__dirname, '..', 'assets', 'icon.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, offscreen: TEST },
   });
   if (!TEST) win.once('ready-to-show', () => win.show());
@@ -133,10 +134,11 @@ function createWindow() {
 
 ipcMain.handle('boot', async () => ({ state, ...(await loadGame()), app: app.getVersion() }));
 ipcMain.on('save', (_, s) => { try { saveState({ ...s, settings: { ...s.settings, bounds: state.settings.bounds, compactBounds: state.settings.compactBounds } }); } catch (e) { send('toast', 'Sauvegarde impossible : ' + e.message); } });
-ipcMain.handle('icons', (_, ids) => iconData(Array.isArray(ids) ? ids : []));
+ipcMain.handle('images', (_, k) => readImages(Array.isArray(k) ? k : []));
+ipcMain.handle('fonts', () => fonts());
 ipcMain.on('copy', (_, t) => { if (!TEST) clipboard.writeText(String(t).slice(0, 200)); });
 ipcMain.handle('compact', (_, on) => setCompact(!!on));
-ipcMain.on('scan-mode', (_, m) => setMode(['chat', 'import'].includes(m) ? m : 'off'));
+ipcMain.on('scan-mode', (_, m) => setMode(['title', 'chat', 'import'].includes(m) ? m : 'off'));
 ipcMain.handle('window-info', () => ask('info').then(r => { if (mode === 'off') stopHelper(); return r; }));
 ipcMain.handle('pick-game', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Dossier de Dofus (celui qui contient Dofus.exe)', properties: ['openDirectory'] });

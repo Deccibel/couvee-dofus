@@ -32,7 +32,7 @@ static class Ecran {
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
 
-  static OcrEngine ocr; static string lastHash = "";
+  static OcrEngine ocr; static readonly Dictionary<string, string> last = new Dictionary<string, string>();
 
   static string J(string s) {
     var b = new StringBuilder("\"");
@@ -100,14 +100,15 @@ static class Ecran {
     if (h == IntPtr.Zero) return "{\"ok\":true,\"game\":false}";
     string head = "{\"ok\":true,\"game\":true,\"title\":" + J(Title(h));
     if (a[0] == "info") return head + "}";
+    if (a[0] == "fresh") { last.Clear(); return head + "}"; }
     var v = (a.Length > 1 ? a[1] : "0 0 100 100").Split(' ').Select(s => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
     if (IsIconic(h)) return head + ",\"hidden\":true}";
     using (var b = Shot(h, v[0], v[1], v[2], v[3])) {
       if (b == null) return head + ",\"hidden\":true}";
       bool blank; string k = Hash(b, out blank);
       if (blank) return head + ",\"blank\":true}";
-      if (k == lastHash) return head + ",\"same\":true}";
-      lastHash = k;
+      string z = a.Length > 1 ? a[1] : "", prev; if (last.TryGetValue(z, out prev) && prev == k) return head + ",\"same\":true}";
+      last[z] = k;
       return head + ",\"lines\":" + Lines(Read(b)) + "}";
     }
   }

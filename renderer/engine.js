@@ -338,10 +338,26 @@
     };
     return { find, chat };
   }
+  // Titre de la fenêtre du jeu : « Nom - Classe - 3.8.4.9 - Release »
+  function who(db, title) {
+    const t = String(title || '').split(' - '); if (t.length < 3) return null;
+    const b = db.breeds.find(x => norm(x.n) === norm(t[1])); return b && t[0].trim() ? { name: t[0].trim(), breed: b.id } : null;
+  }
+  // Niveau affiché à côté du nom ou de la classe (profil, caractéristiques) : « NIV. 134 ENIRIPSA »
+  function readLevel(lines, name, breed) {
+    const n = squash(name || ''), b = squash(breed || ''); const has = (l, k) => { if (k.length < 3) return false; const x = squash(l); if (x.includes(k)) return true; return k.length > 6 && Math.abs(x.length - k.length) < 3 && dist(x, k, 2) <= 2; };
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\W{0,2}\d{1,2}[:.]\d{2}/.test(lines[i])) continue; // ligne de chat
+      const m = /(?:^|[^a-z])n[il1|]v(?:eau)?\s*[.,:]?\s*(\d{1,4})(?!\s*(?:requis|\d|%|\/))/i.exec(lines[i]) || (b.length > 2 && has(lines[i], b) && /(?:^|\s)(\d{1,3})\s+\S{2,}\s*$/.exec(lines[i])); if (!m) continue;
+      const v = +m[1]; if (v < 1 || v > 2000) continue; const near = lines.slice(Math.max(0, i - 3), i + 4).filter(l => !/^\W{0,2}\d{1,2}[:.]\d{2}/.test(l));
+      if (near.some(l => has(l, n)) || has(lines[i], b)) return Math.min(200, v);
+    }
+    return 0;
+  }
   // Plusieurs quêtes portent parfois le même nom : on garde celle qui est logique pour le personnage.
   function choose(E, st, ids, kind) {
     const rank = { active: kind === 'new' ? 1 : 5, ready: 4, level: 2, locked: 2, done: 0, never: -1 };
     return ids.slice().sort((a, b) => rank[E.status(st, b)] - rank[E.status(st, a)] || a - b)[0];
   }
-  return { create, matcher, choose, norm, SEASON_CATS, HIDDEN_CATS };
+  return { create, matcher, choose, who, readLevel, norm, SEASON_CATS, HIDDEN_CATS };
 });

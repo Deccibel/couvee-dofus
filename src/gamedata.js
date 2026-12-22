@@ -2,9 +2,9 @@
 // Construit la base du compagnon à partir des fichiers du jeu installé (rien n'est téléchargé).
 const fs = require('fs');
 const path = require('path');
-const { loadTable, loadI18n, openBundle, openSerialized, readObject } = require('./unity');
+const { loadTable, loadI18n } = require('./unity');
 
-const FORMAT = 10; // à augmenter quand la forme du cache change
+const FORMAT = 12; // à augmenter quand la forme du cache change
 const SA = ['Dofus_Data', 'StreamingAssets'];
 
 function gameVersion(dir) {
@@ -45,6 +45,20 @@ function build(dir) {
     .replace(/\{\{?npc,(\d+)[^{}]*\}?\}/gi, (_, i) => nname(+i))
     .replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/\[\[|\]\]/g, '').replace(/[ \t]+/g, ' ').trim();
 
+  // Monde affiché : une salle intérieure est montrée sur la carte de sa sous-zone.
+  const worlds = byId('worldmaps'); const tally = {};
+  for (const m of maps.values()) if (worlds.has(m.worldMap)) { const t = tally[m.subAreaId] = tally[m.subAreaId] || {}; t[m.worldMap] = (t[m.worldMap] || 0) + 1; }
+  const inside = (w, x, y) => { const k = worlds.get(w); if (!k) return false; const X = k.origineX + x * k.mapWidth, Y = k.origineY + y * k.mapHeight; return X >= 0 && Y >= 0 && X < k.totalWidth && Y < k.totalHeight; };
+  const worldOf = (m, x, y) => { if (inside(m.worldMap, x, y)) return m.worldMap; const t = tally[m.subAreaId]; const best = t && Object.keys(t).sort((a, b) => t[b] - t[a]).map(Number).find(w => inside(w, x, y)); return best || (inside(1, x, y) ? 1 : 0); };
+
+  // Illustrations du jeu : décors de zones et de donjons
+  const zoneImg = {}, djName = {}, djMap = {};
+  for (const g of list('activitysuggestions')) if (g.iconCategoryId === 26 && g.icon) {
+    const n = tr(g.nameId); if (g.categoryId === 15) zoneImg[n] = zoneImg[n] || +g.icon; else if (g.categoryId === 4) { djName[n] = +g.icon; if (g.mapId) djMap[g.mapId] = +g.icon; }
+  }
+  const areaImg = {}; for (const s of subs.values()) { const i = zoneImg[tr(s.nameId)]; if (i && !areaImg[s.areaId]) areaImg[s.areaId] = i; }
+  const Z = {}; for (const s of subs.values()) { const n = tr(s.nameId), i = zoneImg[n] || areaImg[s.areaId]; if (n && i && (!Z[n] || zoneImg[n])) Z[n] = i; }
+
   // Zaaps et positions
   const zaaps = list('waypoints').filter(w => maps.has(w.mapId)).map(w => {
     const m = maps.get(w.mapId); const s = subs.get(m.subAreaId);
@@ -52,18 +66,20 @@ function build(dir) {
     return { x: m.posX, y: m.posY, w: m.worldMap, sa: a ? a.superAreaId : -1, z: s ? tr(s.nameId) : '' };
   });
   const NONE = -2147483648;
+  // « Découvrir la carte : X » sans position : on la retrouve quand un seul endroit porte ce nom.
+  const mapNamed = new Map(); for (const m of maps.values()) { const n = m.nameId && tr(m.nameId); if (n) { const k = mapNamed.get(n), o = k && maps.get(k); mapNamed.set(n, k === undefined || (o && o.posX === m.posX && o.posY === m.posY) ? k || m.id : null); } }
   const place = (mapId, coords) => {
     const m = maps.get(mapId);
     let x, y, w = m ? m.worldMap : 1;
     if (coords && coords.x !== NONE) { x = coords.x; y = coords.y; } else if (m) { x = m.posX; y = m.posY; } else return undefined;
     if (x === 0 && y === 0 && !(m && m.worldMap === 1)) return undefined; // salles sans vraie position
     const s = m && subs.get(m.subAreaId); const a = s && areas.get(s.areaId);
-    const p = { x, y };
+    const p = { x, y }; const wd = m ? worldOf(m, x, y) : inside(1, x, y) ? 1 : 0; if (wd) p.w = wd;
     if (s) { p.z = tr(s.nameId); if (a) p.a = tr(a.nameId); }
     if (m && zaaps.length) {
       let best = null, bd = 1e9;
       for (const q of zaaps) if (q.w === w || (a && q.sa === a.superAreaId)) { const d = Math.abs(q.x - x) + Math.abs(q.y - y); if (d < bd) { bd = d; best = q; } }
-      if (best && bd <= 30) p.zp = [best.z, best.x, best.y];
+      if (best && bd <= 30) p.zp = [best.z, best.x, best.y, best.w];
     }
     return p;
   };
@@ -73,7 +89,7 @@ function build(dir) {
   const objective = id => {
     const o = objs.get(id); if (!o) return null;
     const p = num(o), r = { id, t: o.typeId };
-    const pl = place(o.mapId, o.coords); if (pl) r.p = pl;
+    let pl = place(o.mapId, o.coords); if (!pl && o.typeId === 4) pl = place(mapNamed.get(tr(p.parameter0))); if (pl) r.p = pl;
     const item = (i, q) => { r.it = i; r.q = q || 1; usedItems.add(i); };
     const mon = (i, q) => { r.mo = i; r.q = q || 1; usedMon.add(i); };
     switch (o.typeId) {
@@ -134,7 +150,7 @@ function build(dir) {
   for (const d of dungeons.values()) {
     d.bosses.forEach(b => { usedMon.add(b); (bossOf[b] = bossOf[b] || []).push(d.id); });
     d.requiredObjects.forEach(o => usedItems.add(o.id));
-    D[d.id] = { id: d.id, n: tr(d.nameId), l: d.optimalPlayerLevel, m: d.minLevel, b: d.bosses, p: place(d.entranceMapId), key: d.requiredObjects.map(o => [o.id, o.quantity]) };
+    D[d.id] = { id: d.id, n: tr(d.nameId), l: d.optimalPlayerLevel, m: d.minLevel, im: djMap[d.entranceMapId] || djName[tr(d.nameId)] || 0, b: d.bosses, p: place(d.entranceMapId), key: d.requiredObjects.map(o => [o.id, o.quantity]) };
   }
 
   // Dofus : étapes 1 = succès, 2 = PNJ, 3 = quête, 4 = autre Dofus
@@ -154,7 +170,7 @@ function build(dir) {
   const X = {};
   for (const a of list('almanaxcalendars')) {
     const o = objs.get(a.objectiveId);
-    const e = { n: clean(tr(a.nameId)), d: clean(tr(a.descId)), npc: npcs.has(a.npcId) ? nname(a.npcId) : '' };
+    const e = { n: clean(tr(a.nameId)), d: clean(tr(a.descId)), npc: npcs.has(a.npcId) ? nname(a.npcId) : '', g: a.npcId };
     if (o && (o.typeId === 3 || o.typeId === 2)) { e.it = o.parameters.parameter1; e.q = o.parameters.parameter2; usedItems.add(e.it); }
     for (const dt of a.dates) { const [dd, mm, yy] = dt.split('/'); X[`${+dd}/${+mm}${yy && yy !== '*' ? '/' + yy : ''}`] = e; }
   }
@@ -179,7 +195,7 @@ function build(dir) {
   for (const i of usedMon) {
     const m = monsters.get(i); if (!m) continue;
     const lv = (m.grades || []).map(g => g.level).filter(Boolean);
-    const e = { n: tr(m.nameId), l: lv.length ? [Math.min(...lv), Math.max(...lv)] : null };
+    const e = { n: tr(m.nameId), g: +m.gfxId, l: lv.length ? [Math.min(...lv), Math.max(...lv)] : null };
     const z = [...new Set((m.subareas || []).map(s => subs.has(s) ? tr(subs.get(s).nameId) : '').filter(Boolean))];
     const fav = subs.has(m.favoriteSubareaId) ? tr(subs.get(m.favoriteSubareaId).nameId) : null;
     if (fav || z.length) e.z = [...new Set([fav, ...z].filter(Boolean))].slice(0, 3);
@@ -191,39 +207,14 @@ function build(dir) {
   const keys = xpt.root.objectsById.m_keys, vals = xpt.root.objectsById.m_values;
   const xp = []; keys.forEach((k, i) => { if (k <= 200) xp[k] = xpt.deref(vals[i]).experiencePoints; });
 
-  const icons = new Set(P.map(p => p.g)); for (const i in I) icons.add(I[i].g);
+  const W = {}; for (const k of worlds.values()) W[k.id] = { n: tr(k.nameId), ox: k.origineX, oy: k.origineY, mw: +k.mapWidth.toFixed(3), mh: +k.mapHeight.toFixed(3), W: k.totalWidth, H: k.totalHeight, z: k.zoom.map(z => +z.toFixed(2)).sort((a, b) => a - b) };
+  const T = zaaps.filter(z => inside(z.w, z.x, z.y)).map(z => [z.x, z.y, z.w, z.z]);
   return {
-    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, xp,
+    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, W, T, Z, xp,
     cats: [...cats.values()].sort((a, b) => a.order - b.order).map(c => ({ id: c.id, n: tr(c.nameId) })),
     breeds: list('breeds').map(b => ({ id: b.id, n: tr(b.shortNameId) })).filter(b => b.n).sort((a, b) => a.n.localeCompare(b.n, 'fr')),
     jobs: Object.fromEntries([...jobs.values()].map(j => [j.id, tr(j.nameId)])),
-    iconIds: [...icons],
   };
 }
 
-// Icônes : textures BC7 carrées recopiées telles quelles, décodées par la carte graphique à l'affichage.
-function buildIcons(dir, ids, big, out) {
-  const C = path.join(dir, ...SA, 'Content', 'Picto', 'Items');
-  const index = {}; const parts = []; let off = 0;
-  const grab = (file, want) => {
-    const f = openBundle(path.join(C, file));
-    const sf = openSerialized(f[0].data); const res = f.find(x => x.name.endsWith('.resS'));
-    for (const o of sf.objects) {
-      if (o.type.classId !== 28) continue;
-      const nl = sf.d.readInt32LE(o.start); const id = +sf.d.toString('latin1', o.start + 4, o.start + 4 + nl);
-      if (!want.has(id)) continue;
-      const t = readObject(sf, o);
-      if (t.m_TextureFormat !== 25 || !t.m_StreamData.size) continue;
-      const b = res.data.subarray(t.m_StreamData.offset, t.m_StreamData.offset + t.m_Width * t.m_Height);
-      parts.push(Buffer.from(b)); index[id] = [off, t.m_Width, t.m_Height]; off += b.length; want.delete(id);
-    }
-  };
-  grab('item_assets_2x.bundle', new Set(big));
-  const rest = new Set(ids); for (const i of big) if (index[i]) rest.delete(i);
-  grab('item_assets_1x.bundle', rest);
-  fs.writeFileSync(out + '.bin', Buffer.concat(parts));
-  fs.writeFileSync(out + '.json', JSON.stringify(index));
-  return Object.keys(index).length;
-}
-
-module.exports = { findGame, gameVersion, build, buildIcons, FORMAT };
+module.exports = { findGame, gameVersion, build, FORMAT, SA };
