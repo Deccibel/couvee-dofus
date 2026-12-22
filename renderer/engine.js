@@ -1,0 +1,347 @@
+'use strict';
+// Moteur du compagnon : critères du jeu, prérequis, plans vers les Dofus, conseils d'XP.
+(function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(); else root.Engine = factory(); })(typeof self !== 'undefined' ? self : this, () => {
+  const HIDDEN_CATS = new Set([24, 47, 31]); // tutoriel guidé, Temporis, Almanax
+  const SEASON_CATS = new Set([26, 44, 28, 29]); // Nowel, Pwâk, événements, Vulkania : une partie de l'année seulement
+  const ALIGN_CATS = { 9: 1, 10: 2 };
+
+  // --- critères -------------------------------------------------------------
+  const cache = new Map();
+  function parse(s) {
+    s = String(s || '').replace(/\s+/g, '');
+    if (cache.has(s)) return cache.get(s);
+    let i = 0;
+    const or = () => { const l = [and()]; while (s[i] === '|') { i++; l.push(and()); } return l.length > 1 ? { op: '|', l } : l[0]; };
+    const and = () => { const l = [atom()]; while (s[i] === '&') { i++; l.push(atom()); } return l.length > 1 ? { op: '&', l } : l[0]; };
+    const atom = () => {
+      if (s[i] === '(') { i++; const r = or(); if (s[i] === ')') i++; return r; }
+      const m = /^([A-Za-z]{2})([=!<>~]+)([^&|()]*)/.exec(s.slice(i));
+      if (!m) { while (i < s.length && !'&|)'.includes(s[i])) i++; return { op: '?' }; }
+      i += m[0].length;
+      return { op: 'c', k: m[1], c: m[2], v: m[3].split(','), raw: m[0] };
+    };
+    const r = s ? or() : { op: 'true' };
+    cache.set(s, r); return r;
+  }
+  const cmp = (a, c, b) => c === '=' ? a === b : c === '!' ? a !== b : c === '>' ? a > b : c === '<' ? a < b : null;
+
+  function create(db) {
+    const { Q, A } = db;
+    const objQuest = new Map();
+    for (const id in Q) for (const s of Q[id].s) for (const o of s.o) objQuest.set(o.id, +id);
+    const qids = Object.keys(Q).map(Number);
+
+    const dofusItem = new Map(); for (const p of db.P) for (const i of p.it || []) dofusItem.set(i, p.id);
+    // Tâches de fond : des centaines d'étapes, à mener en parallèle plutôt qu'à « enchaîner ».
+    const isLong = id => Q[id].s.reduce((t, s) => t + s.o.length, 0) > 60;
+    const isDone = (st, id) => !!st.done[id];
+    const isActive = (st, id) => !!st.active[id];
+
+    // true / false / null (inconnu : dépend du jeu, on ne bloque pas dessus)
+    function atom(st, a, depth) {
+      const v = +a.v[0];
+      switch (a.k) {
+        case 'Qf': { const d = a.c === '>' ? isDone(st, v) : isDone(st, v); return a.c === '!' ? !d : d; }
+        case 'QF': return isDone(st, v);
+        case 'Qa': { const d = isActive(st, v); return a.c === '!' ? !d : d || isDone(st, v); }
+        case 'Qc': return a.c === '!' ? null : (isActive(st, v) || isDone(st, v) || (Q[v] && depth < 6 ? evalQuest(st, v, depth + 1) : null));
+        case 'Qo': { const q = objQuest.get(v); return q === undefined ? null : isDone(st, q) || isActive(st, q); }
+        case 'PL': return cmp(st.level, a.c, v);
+        case 'PG': return st.breed ? cmp(st.breed, a.c, v) : null;
+        case 'Ps': return cmp(st.side || 0, a.c, v);
+        case 'Pa': return st.side ? cmp(alignLevel(st), a.c, v) : cmp(0, a.c, v);
+        case 'Pr': return null;
+        case 'PZ': return cmp(st.sub === false ? 0 : 1, a.c, v);
+        case 'Pz': return cmp(st.sub === false ? 0 : 1, a.c, v);
+        case 'SC': return cmp(0, a.c, v);
+        case 'ST': return false;
+        case 'OA': return A[v] ? achState(st, v, depth + 1).done : null;
+        case 'PO': { const p = dofusItem.get(v); if (p === undefined || a.c === '<') return null; const h = !!st.dofus[p]; return a.c === '!' ? !h : h; }
+        case 'PJ': case 'Pj': { const j = st.jobs && st.jobs[v]; return j === undefined ? null : cmp(j, a.c, +a.v[1]); }
+        default: return null;
+      }
+    }
+    function evalNode(st, n, depth = 0) {
+      if (n.op === 'true') return true;
+      if (n.op === '?') return null;
+      if (n.op === 'c') return atom(st, n, depth);
+      let un = false;
+      for (const x of n.l) {
+        const r = evalNode(st, x, depth);
+        if (n.op === '&' && r === false) return false;
+        if (n.op === '|' && r === true) return true;
+        if (r === null) un = true;
+      }
+      return un ? null : n.op === '&';
+    }
+    const evalQuest = (st, id, d = 0) => evalNode(st, parse(Q[id].k), d);
+
+    // Le niveau d'alignement monte d'un cran par quête d'alignement terminée ; on prend le plus haut des deux.
+    function alignLevel(st) {
+      const cat = st.side === 1 ? 9 : st.side === 2 ? 10 : 0;
+      let n = 0; if (cat) for (const id in st.done) { const q = Q[id]; if (q && q.c === cat) { const m = /Pa=(\d+)/.exec(q.k); if (m) n = Math.max(n, +m[1] + 1); } }
+      return Math.max(n, st.align || 0);
+    }
+
+    // « Jamais possible » pour ce personnage : autre classe, autre alignement, Temporis, etc.
+    function impossible(st, n) {
+      if (n.op === 'c') {
+        if (n.k === 'PG') return st.breed ? !cmp(st.breed, n.c, +n.v[0]) : false;
+        if (n.k === 'SC') return !cmp(0, n.c, +n.v[0]);
+        if (n.k === 'ST') return n.c === '=';
+        if (n.k === 'Ps' && n.c === '=') return !!st.side && st.side !== +n.v[0];
+        if (n.k === 'Qf' && n.c === '!') return isDone(st, +n.v[0]);
+        return false;
+      }
+      if (n.op === '&') return n.l.some(x => impossible(st, x));
+      if (n.op === '|') return n.l.every(x => impossible(st, x));
+      return false;
+    }
+    const questImpossible = (st, id) => { const q = Q[id]; return ALIGN_CATS[q.c] && st.side ? ALIGN_CATS[q.c] !== st.side : impossible(st, parse(q.k)); };
+
+    // Quêtes à terminer avant (une branche choisie quand il y a le choix).
+    function deps(st, n, out = new Set(), depth = 0) {
+      if (n.op === '&') { n.l.forEach(x => deps(st, x, out, depth)); return out; }
+      if (n.op === '|') {
+        if (evalNode(st, n) === true) return out;
+        const c = n.l.filter(x => !impossible(st, x) && ![...deps(st, x, new Set(), depth)].some(q => questImpossible(st, q)));
+        const scored = (c.length ? c : n.l).map(x => { const s = deps(st, x, new Set(), depth); return { s, w: [...s].reduce((t, q) => t + 1 + Q[q].l / 1000, 0) }; }).sort((a, b) => a.w - b.w);
+        if (scored.length) scored[0].s.forEach(q => out.add(q));
+        return out;
+      }
+      if (n.op !== 'c') return out;
+      const v = +n.v[0];
+      if ((n.k === 'Qf' || n.k === 'Qa' || n.k === 'Qc') && n.c === '=' && Q[v]) out.add(v);
+      else if (n.k === 'QF' && Q[v]) out.add(v);
+      else if (n.k === 'Qo' && objQuest.has(v)) out.add(objQuest.get(v));
+      else if (n.k === 'OA' && n.c === '=' && A[v] && depth < 8) for (const o of A[v].o) deps(st, parse(o.k), out, depth + 1);
+      return out;
+    }
+    const achQuests = (st, id) => { const s = new Set(); for (const o of A[id].o) deps(st, parse(o.k), s); return [...s]; };
+    const questDeps = (st, id) => { const s = deps(st, parse(Q[id].k)); s.delete(+id); return [...s]; };
+
+    function minLevel(id) { // niveau exigé explicitement par le jeu
+      let m = 1; const re = /PL>(\d+)/g; let x; const k = Q[id].k;
+      if (k.includes('|')) { const t = parse(k); if (t.op === '&') t.l.forEach(a => { if (a.op === 'c' && a.k === 'PL' && a.c === '>') m = Math.max(m, +a.v[0] + 1); }); return m; }
+      while ((x = re.exec(k))) m = Math.max(m, +x[1] + 1);
+      return m;
+    }
+    const JOBS = db.jobs || {};
+    function notes(st, id) { // conditions à signaler au joueur
+      const out = []; const seen = new Set();
+      const walk = n => { if (n.l) return n.l.forEach(walk); if (n.op !== 'c') return;
+        let t = '';
+        if (n.k === 'PJ' && n.c === '>') t = `métier ${JOBS[n.v[0]] || '?'} niveau ${+n.v[1] + 1}`;
+        else if (n.k === 'Pa' && n.c === '>') t = `alignement niveau ${+n.v[0] + 1}`;
+        else if (n.k === 'Pa' && n.c === '=') t = `alignement niveau ${n.v[0]}`;
+        else if (n.k === 'Ps' && n.c === '=' && !st.side) t = n.v[0] === '1' ? 'être Bontarien' : n.v[0] === '2' ? 'être Brâkmarien' : '';
+        else if (n.k === 'SH') t = 'à une certaine heure du jeu';
+        else if (n.k === 'Pr') t = 'grade dans un ordre d’alignement';
+        else if (n.k === 'WE') t = 'selon l’événement du moment dans la zone';
+        else if (n.k === 'PZ' && st.sub === false) t = 'abonnement';
+        if (t && !seen.has(t)) { seen.add(t); out.push(t); } };
+      walk(parse(Q[id].k)); if (seasonal(id)) out.push('seulement à certaines périodes'); return out.slice(0, 3);
+    }
+
+    function status(st, id) {
+      const q = Q[id];
+      if (isDone(st, id)) return 'done';
+      if (isActive(st, id)) return 'active';
+      if (questImpossible(st, id)) return 'never';
+      const need = minLevel(id);
+      if (questDeps(st, id).some(d => !isDone(st, d) && !isActive(st, d))) return 'locked';
+      if (st.level < need) return 'level';
+      const r = evalNode(st, parse(q.k));
+      return r === false ? 'locked' : 'ready';
+    }
+
+    // --- XP -------------------------------------------------------------------
+    const fixed = (lvl, dur, ratio) => lvl * Math.pow(100 + 2 * lvl, 2) / 20 * dur * ratio;
+    function scaled(st, opt, dur, ratio) {
+      const L = st.level;
+      if (L > opt) return Math.floor(0.3 * fixed(opt, dur, ratio) + 0.7 * fixed(Math.min(L, opt * 1.5), dur, ratio));
+      return Math.floor(fixed(L, dur, ratio));
+    }
+    function questReward(st, id) {
+      let xp = 0, ka = 0; const it = [];
+      for (const s of Q[id].s) for (const r of s.r) {
+        if ((r[0] !== -1 && st.level < r[0]) || (r[1] !== -1 && st.level > r[1])) continue;
+        xp += scaled(st, s.l, s.du, r[2]);
+        const kl = r[5] ? st.level : s.l; ka += Math.floor((kl * kl + 20 * kl - 20) * r[3] * s.du);
+        r[4].forEach(x => it.push(x));
+      }
+      return { xp: Math.max(0, xp), ka: Math.max(0, ka), it };
+    }
+    const duration = id => Q[id].s.reduce((t, s) => t + (s.du || 0), 0);
+    const levelSpan = l => l >= 200 ? Infinity : db.xp[l + 1] - db.xp[l];
+    function levelFor(xp) { let l = 1; while (l < 200 && xp >= db.xp[l + 1]) l++; return l; }
+
+    // --- succès ---------------------------------------------------------------
+    function achState(st, id, depth = 0) {
+      const a = A[id]; if (!a) return { done: false, n: 0, t: 0, list: [] };
+      if (st.ach && st.ach[id]) return { done: true, n: a.o.length, t: a.o.length, list: a.o.map(o => ({ ...o, ok: true })) };
+      const list = a.o.map(o => ({ ...o, ok: depth > 5 ? false : (evalNode(st, parse(o.k), depth) === true) || !!(st.obj && st.obj['a' + o.id]) }));
+      const n = list.filter(o => o.ok).length;
+      return { done: list.length > 0 && n === list.length, n, t: list.length, list };
+    }
+
+    // --- plan vers un Dofus -----------------------------------------------------
+    function plan(st, pid, opts = {}) {
+      const P = db.P.find(p => p.id === pid);
+      const want = new Set(), extra = [], seenA = new Set(), seenP = new Set();
+      const addNode = (n, o) => { deps(st, n).forEach(q => want.add(q)); };
+      const addAch = (id) => {
+        if (seenA.has(id) || !A[id]) return; seenA.add(id);
+        const s = achState(st, id);
+        for (const o of A[id].o) {
+          const d = deps(st, parse(o.k));
+          if (d.size) d.forEach(q => want.add(q));
+          else extra.push({ kind: 'obj', ach: id, id: o.id, n: o.n, an: A[id].n, k: o.k, ok: s.list.find(x => x.id === o.id).ok });
+        }
+      };
+      const addP = p => {
+        if (seenP.has(p.id)) return; seenP.add(p.id);
+        for (const s of [...p.pre, ...p.st]) {
+          if (s.t === 'q' && Q[s.v]) want.add(s.v);
+          else if (s.t === 'a') addAch(s.v);
+          else if (s.t === 'n') extra.push({ kind: 'npc', id: 'n' + s.v, n: `Parler à ${s.n}`, an: p.n, ok: !!st.dofus[p.id] });
+          else if (s.t === 'd') { const c = db.P.find(x => x.id === s.v); extra.push({ kind: 'dofus', id: 'd' + s.v, pid: s.v, n: c ? c.n : '?', ok: !!st.dofus[s.v] }); if (c && !st.dofus[s.v] && !opts.shallow) addP(c); }
+        }
+      };
+      addP(P);
+      const all = new Set(); const direct = new Set(want);
+      const stack = [...want];
+      while (stack.length) { const q = stack.pop(); if (all.has(q) || !Q[q]) continue; all.add(q); if (!isDone(st, q)) questDeps(st, q).forEach(d => stack.push(d)); }
+      // ordre : prérequis d'abord, puis niveau
+      const depth = new Map(); const visiting = new Set();
+      const eff = q => { if (depth.has(q)) return depth.get(q); if (visiting.has(q)) return { l: Q[q].l, d: 0 }; visiting.add(q);
+        let l = Math.max(Q[q].l, minLevel(q)), d = 0; for (const x of questDeps(st, q)) if (all.has(x)) { const e = eff(x); l = Math.max(l, e.l); d = Math.max(d, e.d + 1); }
+        visiting.delete(q); const r = { l, d }; depth.set(q, r); return r; };
+      const order = [...all].sort((a, b) => { const x = eff(a), y = eff(b); return x.l - y.l || Q[a].c - Q[b].c || x.d - y.d || a - b; });
+      // garantit qu'un prérequis passe toujours avant
+      const placed = new Set(), sorted = []; const busy = new Set();
+      const put = q => { if (placed.has(q) || busy.has(q)) return; busy.add(q); questDeps(st, q).filter(d => all.has(d)).forEach(put); busy.delete(q); placed.add(q); sorted.push(q); };
+      order.forEach(put);
+      const owned = !!st.dofus[pid];
+      const doneN = sorted.filter(q => isDone(st, q)).length;
+      const ex = extra.filter((e, i) => extra.findIndex(x => x.id === e.id) === i);
+      const tot = sorted.length + ex.length, dn = doneN + ex.filter(e => e.ok).length;
+      return { P, quests: sorted, direct, extra: ex, done: dn, total: tot, pct: owned ? 1 : tot ? dn / tot : 0, owned, level: sorted.filter(q => !isDone(st, q)).reduce((m, q) => Math.max(m, eff(q).l), 0) };
+    }
+
+    // --- préparation : tout ce qu'il faut réunir ---------------------------------
+    function shopping(st, ids) {
+      const it = new Map(), mo = new Map(), dj = new Map();
+      for (const id of ids) {
+        if (isDone(st, id)) continue;
+        for (const s of Q[id].s) for (const o of s.o) {
+          if (st.obj && st.obj[o.id]) continue;
+          if (o.it && db.I[o.it] && !db.I[o.it].qi) { const e = it.get(o.it) || { id: o.it, q: 0, qs: new Set(), craft: false }; e.q += o.q; e.qs.add(id); if (o.cr) e.craft = true; it.set(o.it, e); }
+          if (o.mo && db.M[o.mo]) {
+            const e = mo.get(o.mo) || { id: o.mo, q: 0, soul: false, qs: new Set() }; e.q = Math.max(e.q, o.q); e.soul = e.soul || !!o.soul; e.qs.add(id); mo.set(o.mo, e);
+            if (db.M[o.mo].dj) { const d = db.M[o.mo].dj[0]; const f = dj.get(d) || { id: d, bosses: new Set(), qs: new Set(), soul: false }; f.bosses.add(o.mo); f.qs.add(id); f.soul = f.soul || !!o.soul; dj.set(d, f); }
+          }
+        }
+      }
+      return { items: [...it.values()], monsters: [...mo.values()].filter(m => !db.M[m.id].dj), dungeons: [...dj.values()].sort((a, b) => db.D[a.id].l - db.D[b.id].l) };
+    }
+
+    // --- que faire maintenant ----------------------------------------------------
+    function dofusUse(st, plans) { // quête → Dofus visés qui en ont besoin
+      const m = new Map();
+      for (const p of plans) if (!p.owned) for (const q of p.quests) if (!isDone(st, q)) { if (!m.has(q)) m.set(q, []); m.get(q).push(p.P.id); }
+      return m;
+    }
+    // Sc = saison active côté serveur ; 702, 703 et 842 sont des contenus permanents.
+    const seasonal = id => { const m = /Sc=(\d+)/.exec(Q[id].k); return !!m && !['702', '703', '842'].includes(m[1]); };
+    const listed = id => { const q = Q[id]; return !HIDDEN_CATS.has(q.c); };
+    function suggest(st, plans, opts = {}) {
+      const use = dofusUse(st, plans);
+      const unlocks = new Map();
+      for (const id of qids) if (!isDone(st, id) && listed(id)) for (const d of questDeps(st, id)) unlocks.set(d, (unlocks.get(d) || 0) + 1);
+      const span = levelSpan(st.level); const out = [];
+      for (const id of qids) {
+        const q = Q[id];
+        if (!listed(id) || q.ev || (q.rep && q.rep !== -1) || SEASON_CATS.has(q.c) || isLong(id)) continue;
+        const s = status(st, id); if (s !== 'ready' && s !== 'active') continue;
+        if (q.l > st.level + 5 && s !== 'active') continue;
+        if (st.skip && st.skip[id]) continue;
+        const r = questReward(st, id); const du = Math.max(0.25, duration(id));
+        const pct = span === Infinity ? 0 : r.xp / span; const d = use.get(id) || [];
+        const eff = r.xp / fixed(Math.max(1, st.level), 1, 1) / du; // 1 = quête idéale pour le niveau
+        let score = eff * 10 + Math.min(pct, 1.5) * 6 + Math.min(6, (unlocks.get(id) || 0) * 0.8) + (d.length ? 8 + Math.min(6, d.length) : 0);
+        if (s === 'active') score += 7;
+        if (q.dj) score -= 1.5;
+        if (q.gp) score -= 2;
+        if (seasonal(id)) score -= 5;
+        score -= Math.max(0, q.l - st.level) * 1.2;
+        out.push({ id, s, xp: r.xp, ka: r.ka, pct, du, dofus: d, unlocks: unlocks.get(id) || 0, score, eff });
+      }
+      const by = { mix: (a, b) => b.score - a.score, xp: (a, b) => (b.eff - a.eff) || b.xp - a.xp, dofus: (a, b) => b.dofus.length - a.dofus.length || b.score - a.score };
+      return out.sort(by[opts.sort || 'mix'] || by.mix);
+    }
+    // Étape conseillée : les quêtes d'une même zone enchaînées, et le niveau atteint à la fin.
+    function route(st, sug, n = 6, cat = 0) {
+      if (!sug.length) return null;
+      const g = new Map(); for (const s of sug.slice(0, 60)) { const c = Q[s.id].c; if (!g.has(c)) g.set(c, []); g.get(c).push(s); }
+      const best = [...g.entries()].map(([c, l]) => ({ c, l: l.slice(0, n), w: l.slice(0, n).reduce((t, x) => t + x.score, 0) })).sort((a, b) => (b.c === cat) - (a.c === cat) || b.w - a.w)[0];
+      const sim = { ...st }; let xp = st.xp && st.xp >= db.xp[st.level] ? st.xp : db.xp[st.level];
+      for (const s of best.l) { xp += questReward(sim, s.id).xp; sim.level = Math.max(sim.level, levelFor(xp)); }
+      return { cat: best.c, list: best.l, xp: xp - db.xp[st.level], to: sim.level };
+    }
+    function dungeonsFor(st) {
+      return Object.values(db.D).filter(d => d.n && d.b.length && d.l >= st.level - 12 && d.l <= st.level + 6).sort((a, b) => Math.abs(a.l - st.level) - Math.abs(b.l - st.level) || b.l - a.l);
+    }
+    // Cocher une quête coche aussi tout ce qui était obligatoire avant.
+    function closure(st, id) {
+      const out = new Set(), stack = [+id];
+      while (stack.length) { const q = stack.pop(); if (out.has(q) || !Q[q]) continue; out.add(q); questDeps(st, q).forEach(d => { if (!isDone(st, d)) stack.push(d); }); }
+      return [...out];
+    }
+
+    return { parse, evalNode, status, questDeps, minLevel, notes, questReward, duration, achQuests, isLong, seasonal, achState, plan, shopping, suggest, route, dungeonsFor, closure, levelSpan, levelFor, listed, alignLevel, questImpossible, objQuest };
+  }
+
+  // --- rapprochement des textes lus à l'écran avec les noms de quêtes --------------
+  const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/[^a-z0-9]+/g, ' ').trim();
+  const squash = s => norm(s).replace(/ /g, '').replace(/[il1|]/g, 'i').replace(/[o0]/g, 'o');
+  function dist(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let p = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) { const c = [i]; let m = i; for (let j = 1; j <= b.length; j++) { c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); m = Math.min(m, c[j]); } if (m > max) return max + 1; p = c; }
+    return p[b.length];
+  }
+  function matcher(db) {
+    const idx = new Map(); const all = [];
+    for (const id in db.Q) { const k = squash(db.Q[id].n); if (!k) continue; if (!idx.has(k)) { idx.set(k, []); all.push(k); } idx.get(k).push(+id); }
+    const find = (text, prefix) => {
+      const k = squash(text); if (k.length < 4) return null;
+      if (idx.has(k)) return { ids: idx.get(k), d: 0 };
+      const max = k.length < 8 ? 1 : k.length < 16 ? 2 : 3;
+      let best = null, bd = max + 1, tie = false;
+      for (const c of all) { const d = dist(k, c, Math.min(max, bd)); if (d < bd) { bd = d; best = c; tie = false; } else if (d === bd && best && d <= max) tie = true; }
+      if (best && !tie) return { ids: idx.get(best), d: bd };
+      if (prefix && k.length >= 12) { const c = all.filter(x => x.startsWith(k)); if (c.length === 1) return { ids: idx.get(c[0]), d: 0 }; }
+      return null;
+    };
+    // Lignes du chat : « [12:03] Quête terminée : Nom »
+    const chat = lines => {
+      const out = [];
+      lines.forEach((raw, i) => {
+        const m = /(nouvelle\s+qu\S{1,3}te|qu\S{1,3}te\s+termin\S{1,3}|qu\S{1,3}te\s+mise\s+\S{1,2}\s+jour)\s*[:;.]\s*(.+)$/i.exec(raw); if (!m) return;
+        const kind = /nouvelle/i.test(m[1]) ? 'new' : /termin/i.test(m[1]) ? 'done' : 'update';
+        const name = m[2].replace(/[[\]]/g, ' ').trim();
+        const r = (lines[i + 1] && !/^\W*\d{1,2}[:.]\d{2}|qu\S{1,3}te\s/i.test(lines[i + 1]) && find(name + ' ' + lines[i + 1])) || find(name, true);
+        if (r) out.push({ kind, ids: r.ids, raw });
+      });
+      return out;
+    };
+    return { find, chat };
+  }
+  // Plusieurs quêtes portent parfois le même nom : on garde celle qui est logique pour le personnage.
+  function choose(E, st, ids, kind) {
+    const rank = { active: kind === 'new' ? 1 : 5, ready: 4, level: 2, locked: 2, done: 0, never: -1 };
+    return ids.slice().sort((a, b) => rank[E.status(st, b)] - rank[E.status(st, a)] || a - b)[0];
+  }
+  return { create, matcher, choose, norm, SEASON_CATS, HIDDEN_CATS };
+});
