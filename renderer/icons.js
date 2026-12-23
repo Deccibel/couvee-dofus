@@ -21,11 +21,12 @@ const Icons = (() => {
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.deleteTexture(t); return true;
   }
-  const blob = () => new Promise(ok => canvas.toBlob(b => ok(b ? URL.createObjectURL(b) : null), 'image/png'));
+  // toBlob attend que la fenêtre soit au repos : une seconde par image quand elle est masquée. L'encodage direct ne dépend de rien.
+  const blob = () => { const d = canvas.toDataURL('image/png'); return d.length < 30 ? null : URL.createObjectURL(new Blob([Uint8Array.from(atob(d.slice(22)), c => c.charCodeAt(0))], { type: 'image/png' })); };
   let busy = Promise.resolve();
   function flush() {
     timer = null; const ids = [...queue].slice(0, 80); ids.forEach(i => queue.delete(i)); if (queue.size) timer = setTimeout(flush, 1);
-    busy = busy.then(async () => { const r = await window.api.images(ids); for (const k of ids) { done.set(k, r[k] && draw(r[k]) ? await blob() : null); (waiting.get(k) || []).forEach(f => f(done.get(k))); waiting.delete(k); } document.querySelectorAll('[data-im]').forEach(paint); }).catch(() => {});
+    busy = busy.then(async () => { const r = await window.api.images(ids); for (const k of ids) { done.set(k, r[k] && draw(r[k]) ? blob() : null); (waiting.get(k) || []).forEach(f => f(done.get(k))); waiting.delete(k); } document.querySelectorAll('[data-im]').forEach(paint); }).catch(() => {});
   }
   function get(k) { if (done.has(k)) return Promise.resolve(done.get(k)); return new Promise(ok => { if (!waiting.has(k)) { waiting.set(k, []); queue.add(k); if (!timer) timer = setTimeout(flush, 5); } waiting.get(k).push(ok); }); }
   // data-im : « clé » ou « clé|clé de secours »

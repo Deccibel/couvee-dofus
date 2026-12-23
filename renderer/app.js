@@ -5,7 +5,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const nf = n => Math.round(n).toLocaleString('fr-FR');
 const pl = (n, s, p) => `${nf(n)} ${n > 1 ? (p || s + 's') : s}`;
 let db, E, S, M, G, plans = [], view = 'now', mini = false, sheetId = null, dofusId = null;
-let ui = { sort: 'mix', cat: '', q: '', show: 'open', horizon: 0, more: 0, layer: 'q', cell: '', world: 0, item: 0, way: 'map' };
+let ui = { sort: 'mix', cat: '', q: '', show: 'open', horizon: 0, more: 0, layer: 'q', cell: '', world: 0, item: 0, way: 'map', how: {} };
 let watch = { state: 'off', title: '' }, seen = new Set(), updateInfo = null, scan = null;
 const maps = {}, mapW = {};
 
@@ -95,9 +95,10 @@ function objs(id, only) {
   const first = all.flat().findIndex(e => !e.ok); const hide = only && k > 9; // carte de suivi : on montre la suite, pas toute la liste
   return q.s.map((s, i) => {
     const l = all[i].map(({ o, n, ok }) => {
+      const c0 = !ok && !cur, op = ui.how[o.id] === undefined ? c0 && !!(p.active[id] || only) && !(only && pickNow) : ui.how[o.id];
       const c = !ok && !cur; if (c) cur = true; if (hide && (n - 1 < first - 1 || n - 1 > first + 6)) return '';
       const m = o.mo && db.M[o.mo], D = m && m.dj && db.D[m.dj[0]]; const more = D ? `Donjon : ${esc(D.n)} (niv. ${D.l})` : m && m.z ? `${esc(m.z.join(', '))}${m.l ? ` · niv. ${m.l[0]}${m.l[1] !== m.l[0] ? '–' + m.l[1] : ''}` : ''}` : o.p && (c || o.p.i) ? where(o.p) : '';
-      return `<div class="obj ${ok ? 'ok' : ''} ${c ? 'cur' : ''}"><button class="box ${ok ? 'on' : ''}" data-obj="${o.id}" data-of="${id}" aria-label="Cocher l'objectif">${ok ? mi('checkboxActive') : n}</button><span class="op">${objPic(o)}</span><span class="t">${esc(o.n)}${more ? `<span class="sm mut blk">${more}</span>` : ''}</span>${pos(o.p)}</div>`;
+      return `<div class="obj ${ok ? 'ok' : ''} ${c ? 'cur' : ''}"><button class="box ${ok ? 'on' : ''}" data-obj="${o.id}" data-of="${id}" aria-label="Cocher l'objectif">${ok ? mi('checkboxActive') : n}</button><span class="op">${objPic(o)}</span><span class="t">${esc(o.n)}${more && !op ? `<span class="sm mut blk">${more}</span>` : ''}</span>${pos(o.p)}<button class="x tg ${op ? 'on' : ''}" data-how="${o.id}" data-v="${op ? 0 : 1}" aria-expanded="${op}" title="${op ? 'Masquer le détail' : 'Comment faire'}">${mi('chevronBottom')}</button></div>${op ? `<div class="how">${how(id, o, i)}</div>` : ''}`;
     }).join('');
     return (l && q.s.length > 1 ? `<h3 class="stp">${esc(s.n)}</h3>` : '') + (only || !s.d ? '' : `<p class="mut sm txt" style="margin:4px 0 6px">${esc(s.d)}</p>`) + l;
   }).join('') + (hide && first >= 0 && k - first > 7 ? `<button class="btn ghost" data-q="${id}">Voir les ${k} objectifs</button>` : '');
@@ -116,6 +117,7 @@ function questMap(slotName, id) {
   if (z && z[3] === w && !dn) l.push({ x: z[1], y: z[2], c: 'zaap', ic: 'ico/zaap', t: esc('Zaap ' + z[0]), pr: 1, o: -1 });
   return { slot: slotName, w, pins: l, path: true, key: `${id}:${w}:${pins[0].t}`, chips: ws.length > 1 ? ws.map(i => `<button data-mw="${id}:${i}" class="${i === w ? 'on' : ''}">${esc(db.W[i].n)}</button>`).join('') : '' };
 }
+let pickNow = false; // la quête affichée est seulement conseillée : on détaille d'abord comment la prendre
 let jobs = [];
 const mapBox = (j, c = '') => { if (!j) return ''; jobs.push(j); return `<div class="mapbox ${c}">${j.chips ? `<div class="seg chips">${j.chips}</div>` : ''}<div data-map="${j.slot}"></div></div>`; };
 function mountMaps(root) {
@@ -132,14 +134,14 @@ const djTile = D => `<button class="dj" ${D.p && D.p.x !== undefined ? `data-go=
 function now() {
   const p = me(), sug = E.suggest(p, plans, { sort: ui.sort, use: G.use });
   const act = Object.keys(p.active).map(Number).filter(i => db.Q[i] && !p.done[i]);
-  let f = p.follow && !p.done[p.follow] ? p.follow : act[0] || null; const pick = !f; if (!f && sug.length) f = sug[0].id;
+  let f = p.follow && !p.done[p.follow] ? p.follow : act[0] || null; const pick = !f; pickNow = pick; if (!f && sug.length) f = sug[0].id;
   const q = f && db.Q[f], sp = q && q.sp && q.sp[0], r = q && E.questReward(p, f), span = E.levelSpan(p.level), v = q && span !== Infinity ? r.xp / span : 0;
   const card = q ? `<section class="next pan"><div class="hero">${thumb(f, 'xl')}<div class="grow"><div class="row wrap"><span class="tag ${pick ? 'go' : 'act'}">${pick ? 'Conseillée' : 'En cours'}</span><span class="sm mut">Niv. ${q.l} · ${esc(catName(q.c))}</span></div>
       <h2>${esc(q.n)} ${eggs(useOf(f))}</h2><div class="row wrap rew"><span>${mi('experience', 'xp')} <b class="xp">${nf(r.xp)}</b></span><span>${mi('kamas', 'ka')} <b class="ka">${nf(r.ka)}</b></span>${v >= .01 ? `<span class="sm mut">${Math.round(v * 100)} % du niveau</span>` : ''}${r.it.slice(0, 4).map(x => db.I[x[0]] ? slot(db.I[x[0]].g, x[1], 's', db.I[x[0]].n) : '').join('')}</div></div></div>
       ${act.length > 1 && !pick ? `<select id="follow" aria-label="Quête suivie">${act.map(i => `<option value="${i}" ${i === f ? 'selected' : ''}>${esc(db.Q[i].n)}</option>`).join('')}</select>` : ''}
-      ${pick && sp ? `<div class="obj cur first"><span class="box">${mi('exclamationMark')}</span><span class="op">${mi('chat')}</span><span class="t">Parle à <b>${esc(sp.npc)}</b> pour la prendre<span class="sm mut blk">${where(sp.p)}</span></span>${pos(sp.p)}</div>` : ''}
+      ${pick && sp ? `<div class="obj cur first"><span class="box">${mi('exclamationMark')}</span><span class="op">${mi('chat')}</span><span class="t">Parle à <b>${esc(sp.npc)}</b> pour la prendre<span class="sm mut blk">${where(sp.p)}</span></span>${pos(sp.p)}</div><div class="how">${startHow(f)}</div>` : ''}
       <div class="olist">${objs(f, true)}</div>
-      <div class="row wrap acts"><button class="btn pri" data-${pick ? 'follow' : 'done'}="${f}">${pick ? 'Suivre cette quête' : 'Quête terminée'}</button><button class="btn" data-q="${f}">Détails</button>${pick ? `<button class="btn ghost" data-skip="${f}">Pas maintenant</button>` : `<button class="btn ghost" data-drop="${f}">Ne plus suivre</button>`}</div></section>` : '<div class="empty">Plus aucune quête disponible à ton niveau. Monte d’un niveau ou coche tes quêtes terminées.</div>';
+      <div class="row wrap acts"><button class="btn pri" data-${pick ? 'follow' : 'done'}="${f}">${pick ? 'Suivre cette quête' : 'Quête terminée'}</button><button class="btn" data-q="${f}">Fiche complète</button>${pick ? `<button class="btn ghost" data-skip="${f}">Pas maintenant</button>` : `<button class="btn ghost" data-drop="${f}">Ne plus suivre</button>`}</div></section>` : '<div class="empty">Plus aucune quête disponible à ton niveau. Monte d’un niveau ou coche tes quêtes terminées.</div>';
   const qm = q && questMap(mini ? 'mini' : 'now', f);
   if (mini) return `${qm ? mapBox(qm, 'mini') : ''}${card}<button class="btn" data-act="mini" style="width:100%;margin-top:10px">Agrandir</button>`;
   const near = E.dungeonsFor(p).filter((d, i, l) => l.findIndex(x => x.n === d.n) === i); const rt = E.route(p, sug, 6, q && q.c); const n = 8 + ui.more; const dj = near.slice(0, 6);
@@ -244,7 +246,7 @@ function sheet() {
   ${ml > p.level || nt.length ? `<p class="sm" style="margin-top:8px">${[ml > p.level ? `<span class="warn">Il faut être niveau ${ml}</span>` : '', nt.length ? `Conditions : ${esc(nt.join(', '))}` : ''].filter(Boolean).join('<br>')}</p>` : ''}
   <div class="row wrap" style="margin:14px 0">${s === 'done' ? `<button class="btn" data-reopen="${id}">Pas encore terminée</button>` : `<button class="btn pri" data-follow="${id}">Suivre</button><button class="btn" data-done="${id}">Quête terminée</button>`}</div>
   ${mapBox(questMap('sheet', id)) || noMap}
-  ${q.sp ? `<section>${band('Où la prendre')}${q.sp.slice(0, 2).map(x => `<div class="obj"><span class="box">${mi('exclamationMark')}</span><span class="op">${mi('chat')}</span><span class="t"><b>${esc(x.npc)}</b><span class="sm mut blk">${where(x.p)}</span></span>${pos(x.p)}</div>`).join('')}</section>` : ''}
+  ${q.sp ? `<section>${band('Où la prendre')}${q.sp.slice(0, 2).map(x => `<div class="obj"><span class="box">${mi('exclamationMark')}</span><span class="op">${mi('chat')}</span><span class="t"><b>${esc(x.npc)}</b><span class="sm mut blk">${where(x.p)}</span></span>${pos(x.p)}</div>`).join('')}${s === 'done' ? '' : `<div class="how">${startHow(id)}</div>`}</section>` : ''}
   ${d.length ? `<section>${band('À terminer avant')}<div class="qts">${d.map(i => qtile(i)).join('')}</div></section>` : ''}
   <section>${band('Étapes')}${objs(id)}</section>
   ${r.it.length ? `<section>${band('Récompenses')}<div class="bag">${r.it.map(x => db.I[x[0]] ? slot(db.I[x[0]].g, x[1], '', `${x[1]} × ${db.I[x[0]].n}`) : '').join('')}</div></section>` : ''}
@@ -267,9 +269,9 @@ function render() {
     <select id="who" aria-label="Personnage">${S.profiles.map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name || 'Mon personnage')}</option>`).join('')}<option value="+">Ajouter un personnage…</option></select>
     <div class="lvl"><button class="step" data-lv="-1" aria-label="Niveau moins">−</button><span>Niv.</span><input class="num" id="level" type="number" min="1" max="200" value="${p.level}" aria-label="Niveau"><button class="step" data-lv="1" aria-label="Niveau plus">+</button></div><div class="cls">${esc(breedName(p.breed))}</div>${gauge(xp)}</div>
     ${Object.entries(VIEWS).map(([k, v]) => `<button class="nav ${view === k ? 'on' : ''}" data-view="${k}">${im(v[2])}<span>${v[0]}</span></button>`).join('')}
-    <div class="foot">${updateInfo ? `<button class="btn pri" data-act="install">Installer la ${esc(updateInfo.version)}</button>` : ''}<button class="btn" data-act="mini" title="Petite fenêtre qui reste au-dessus du jeu">Mode compact</button><button class="eye" data-view="settings"><span class="dot ${w[0]}"></span><span>${w[1]}</span></button></div></nav><main data-v="${view + dofusId}" class="v-${view}">${mini ? now() : VIEWS[view][1]()}</main>`;
+    <div class="foot">${updateInfo ? `<button class="btn pri" data-act="install">Installer la ${esc(updateInfo.version)}</button>` : ''}<button class="btn ${S.settings.popup ? 'lit' : ''}" data-act="popup" title="Petite fenêtre qui reste au-dessus du jeu">${mi('pushPin')}${S.settings.popup ? 'Fermer le suivi' : 'Suivi au premier plan'}</button><button class="btn ghost s" data-act="mini" title="Réduit toute la fenêtre de Couvée">Mode compact</button><button class="eye" data-view="settings"><span class="dot ${w[0]}"></span><span>${w[1]}</span></button></div></nav><main data-v="${view + dofusId}" class="v-${view}">${mini ? now() : VIEWS[view][1]()}</main>`;
   mountMaps($('#app')); $('main').scrollTop = top; if (foc && $('#' + foc)) { $('#' + foc).focus(); if (car !== null) $('#search').setSelectionRange(car, car); }
-  Icons.scan($('#bar')); Icons.scan($('#app')); sheet();
+  Icons.scan($('#bar')); Icons.scan($('#app')); sheet(); pushPopup();
 }
 
 // --- fenêtres de dialogue --------------------------------------------------------------------------
@@ -374,6 +376,7 @@ function onScan(r) {
 async function act(a) {
   const p = me();
   if (a === 'mini') { mini = await api.compact(!mini); if (mini) { view = 'now'; sheetId = null; } render(); }
+  else if (a === 'popup') togglePopup();
   else if (a === 'more') { ui.more += 12; render(); }
   else if (a === 'cats') { ui.moreCats = true; render(); }
   else if (a === 'renew') { const b4 = JSON.stringify(p.k); renew(); save(); render(); toast('Abonnement renouvelé d’un mois.', 'Annuler', () => { p.k = JSON.parse(b4); save(); render(); }); }
@@ -404,6 +407,8 @@ document.addEventListener('click', e => {
   if (d.flip) { const i = +d.flip, a = scan.act.has(i) ? scan.act : scan.fin, b = a === scan.act ? scan.fin : scan.act; b.set(i, a.get(i)); a.delete(i); return drawScan(); }
   if (d.unread) { scan.act.delete(+d.unread); scan.fin.delete(+d.unread); return drawScan(); }
   if (d.go) { const [x, y] = d.go.split(','); return copyPos(x, y); }
+  if (d.how) { ui.how[d.how] = d.v === '1'; return render(); }
+  if (d.guide) return api.guide(+d.guide);
   if (d.act) return act(d.act);
   if (d.obj) return tickObj(+d.obj, +d.of);
   if (d.done) return finish([+d.done]);
@@ -455,5 +460,5 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#mo
   try { const f = await api.fonts(); await Promise.all(Object.entries(f).map(async ([n, d]) => { const [fam, w] = n.split('-'); const ff = new FontFace(fam, Uint8Array.from(atob(d), c => c.charCodeAt(0)).buffer, { weight: { Regular: '400', Medium: '500', SemiBold: '600', Bold: '700' }[w] }); document.fonts.add(await ff.load()); })); } catch {}
   if (!S.profiles.length) { $('#app').innerHTML = '<div class="load"></div>'; return welcome(); }
   if (!me()) S.current = S.profiles[0].id;
-  S.profiles.forEach(repair); save(); refresh(); idle(); render();
+  S.profiles.forEach(repair); save(); refresh(); idle(); render(); if (S.settings.popup) api.popup(true);
 })();

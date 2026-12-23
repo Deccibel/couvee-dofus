@@ -12,5 +12,5 @@ say({ step: 'Repérage des cartes et des images…' });
 try { const x = a.buildIndex(sa); if (x.warn.length) say({ warn: x.warn.join(' ; ') }); put('images.json', { files: x.files, keys: x.keys }); } catch (e) { put('images.json', { files: [], keys: {} }); say({ warn: 'images : ' + e.message }); }
 try { put('fonts.json', a.fonts(sa)); } catch (e) { put('fonts.json', {}); say({ warn: 'polices : ' + e.message }); }
 say({ step: 'Lecture des quêtes et des succès…' });
-put('db.json', g.build(dir));
+{ const { detail, ...db } = g.build(dir); put('detail.json', detail); put('db.json', db); }
 say({ done: true });

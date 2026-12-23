@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu, shell, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -70,6 +70,8 @@ function readImages(keys) {
   if (!images) { try { images = assets.reader(saDir, JSON.parse(fs.readFileSync(path.join(cacheDir, 'images.json'), 'utf8'))); } catch { images = () => null; } }
   const out = {}; for (const k of keys.slice(0, 120)) out[k] = images(String(k)); return out;
 }
+let detail = null, detailDir = null; // dialogues et consignes : lus à la demande
+function readDetail(id) { if (!cacheDir) return null; if (detailDir !== cacheDir) { try { detail = JSON.parse(fs.readFileSync(path.join(cacheDir, 'detail.json'), 'utf8')); } catch { detail = {}; } detailDir = cacheDir; } return Object.hasOwn(detail, id) ? detail[id] : null; }
 function fonts() { try { return JSON.parse(fs.readFileSync(path.join(cacheDir, 'fonts.json'), 'utf8')); } catch { return {}; } }
 
 // --- lecture de l'écran (facultative) -----------------------------------------------
@@ -108,7 +110,7 @@ function setCompact(on) {
   if (on) {
     normalBounds = win.getBounds(); if (win.isMaximized()) win.unmaximize();
     win.setMinimumSize(300, 260);
-    const { screen } = require('electron'); const a = screen.getDisplayMatching(normalBounds).workArea;
+    const a = screen.getDisplayMatching(normalBounds).workArea;
     win.setBounds(state.settings.compactBounds || { x: a.x + a.width - 380, y: a.y + 60, width: 360, height: 560 });
     win.setAlwaysOnTop(true, 'screen-saver');
   } else {
@@ -117,6 +119,48 @@ function setCompact(on) {
   }
   return compact;
 }
+// --- popup de suivi : petite fenêtre au-dessus du jeu, qui ne lui prend jamais le clavier ----------------
+let pop = null, lastView = null; const BAR = 40, ALPHA = [1, .85, .65];
+const prefs = () => state.settings.pop || (state.settings.pop = {});
+const popSend = (ch, d) => { if (pop && !pop.isDestroyed()) pop.webContents.send(ch, d); };
+const popState = extra => popSend('popup-state', { fold: !!prefs().fold, map: prefs().map !== false, ...extra });
+function popBounds() { // là où le joueur l'a laissée, si cet écran existe toujours
+  const b = prefs().bounds, a = screen.getPrimaryDisplay().workArea, seen = b && screen.getAllDisplays().some(({ workArea: w }) => b.x + b.width > w.x + 60 && b.x < w.x + w.width - 60 && b.y >= w.y - 10 && b.y < w.y + w.height - BAR);
+  return seen ? b : { x: a.x + a.width - 380, y: a.y + 90, width: 360, height: Math.min(620, a.height - 120) };
+}
+function keepBounds() { if (!pop || pop.isDestroyed()) return; const b = pop.getBounds(), o = prefs().bounds; prefs().bounds = prefs().fold ? { ...b, height: o ? o.height : 620 } : b; }
+function applyFold() { const b = popBounds(); if (prefs().fold) { pop.setMinimumSize(240, BAR); pop.setBounds({ ...b, height: BAR }); pop.setResizable(false); } else { pop.setResizable(true); pop.setMinimumSize(300, 260); pop.setBounds(b); } }
+function setPopup(on) {
+  if (win) win.webContents.setBackgroundThrottling(!on); // la fenêtre principale continue de préparer l'affichage, même réduite
+  if (!on) { if (pop) { keepBounds(); const w = pop; pop = null; w.destroy(); } return; }
+  if (pop) return;
+  pop = new BrowserWindow({
+    ...popBounds(), minWidth: 240, minHeight: BAR, show: false, frame: false, resizable: true, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, focusable: false, alwaysOnTop: true, backgroundColor: '#1b1d32', title: 'Couvée, suivi de quête', icon: path.join(__dirname, '..', 'assets', 'icon.ico'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, offscreen: TEST, backgroundThrottling: false },
+  });
+  pop.setAlwaysOnTop(true, 'screen-saver'); pop.setOpacity(ALPHA[prefs().alpha || 0] || 1); applyFold();
+  if (!TEST) pop.once('ready-to-show', () => pop && pop.showInactive());
+  for (const e of ['moved', 'resized']) pop.on(e, keepBounds);
+  pop.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); pop.webContents.on('will-navigate', e => e.preventDefault());
+  pop.on('closed', () => { if (pop) { pop = null; send('popup-act', { p: 'closed' }); } });
+  pop.loadFile(path.join(__dirname, '..', 'renderer', 'popup.html'));
+}
+ipcMain.on('popup', (_, on) => setPopup(!!on));
+ipcMain.on('popup-view', (_, v) => { lastView = v; popSend('popup-view', v); });
+ipcMain.on('popup-act', (_, a) => {
+  if (!a || typeof a !== 'object' || !pop) return; const s = prefs();
+  if (a.p === 'ready') { popState({ worlds: db ? db.W : null }); if (lastView) popSend('popup-view', lastView); send('popup-act', a); }
+  else if (a.p === 'fold') { keepBounds(); s.fold = !s.fold; applyFold(); popState(); }
+  else if (a.p === 'map') { s.map = s.map === false; popState(); }
+  else if (a.p === 'alpha') { s.alpha = ((s.alpha || 0) + 1) % ALPHA.length; pop.setOpacity(ALPHA[s.alpha]); }
+  else if (a.p === 'main') { if (win && !TEST) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
+  else if (a.p === 'close') { setPopup(false); send('popup-act', { p: 'closed' }); }
+  else send('popup-act', { p: String(a.p), v: String(a.v ?? ''), of: String(a.of ?? '') });
+});
+ipcMain.handle('detail', (_, id) => readDetail(id));
+// Ouvre le navigateur du joueur sur une recherche qui ne contient que le nom de la quête.
+ipcMain.on('guide', (_, id) => { const q = db && Object.hasOwn(db.Q, id) && db.Q[id]; if (q && !TEST) shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent('Dofus quête "' + q.n + '" guide')); });
+
 function createWindow() {
   Menu.setApplicationMenu(null);
   const b = state.settings.bounds || { width: 1240, height: 820 };
@@ -127,13 +171,13 @@ function createWindow() {
   if (!TEST) win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.on('close', () => { try { const s = loadState(); s.settings = { ...s.settings, ...(compact ? { compactBounds: win.getBounds(), bounds: normalBounds } : { bounds: win.isMaximized() ? win.getNormalBounds() : win.getBounds() }) }; saveState(s); } catch {} });
-  win.on('closed', () => { win = null; });
+  win.on('close', () => { keepBounds(); try { const own = state.settings.pop, s = loadState(); s.settings = { ...s.settings, pop: own, ...(compact ? { compactBounds: win.getBounds(), bounds: normalBounds } : { bounds: win.isMaximized() ? win.getNormalBounds() : win.getBounds() }) }; saveState(s); } catch {} });
+  win.on('closed', () => { win = null; setPopup(false); });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
 ipcMain.handle('boot', async () => ({ state, ...(await loadGame()), app: app.getVersion() }));
-ipcMain.on('save', (_, s) => { try { saveState({ ...s, settings: { ...s.settings, bounds: state.settings.bounds, compactBounds: state.settings.compactBounds } }); } catch (e) { send('toast', 'Sauvegarde impossible : ' + e.message); } });
+ipcMain.on('save', (_, s) => { try { saveState({ ...s, settings: { ...s.settings, bounds: state.settings.bounds, compactBounds: state.settings.compactBounds, pop: state.settings.pop } }); } catch (e) { send('toast', 'Sauvegarde impossible : ' + e.message); } });
 ipcMain.handle('images', (_, k) => readImages(Array.isArray(k) ? k : []));
 ipcMain.handle('fonts', () => fonts());
 ipcMain.on('copy', (_, t) => { if (!TEST) clipboard.writeText(String(t).slice(0, 200)); });
@@ -155,4 +199,4 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => { state = loadState(); createWindow(); if (app.isPackaged && !TEST) { setTimeout(autoCheck, 12000); setInterval(autoCheck, 6 * 3600000); } });
 app.on('window-all-closed', () => { stopHelper(); app.quit(); });
 app.on('quit', () => { if (helper) helper.kill(); });
-module.exports = { get win() { return win; }, setCompact };
+module.exports = { get win() { return win; }, get pop() { return pop; }, setCompact };

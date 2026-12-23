@@ -4,8 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const { loadTable, loadI18n } = require('./unity');
 const places = require('./places');
+const dialogs = require('./dialogs');
 
-const FORMAT = 14; // à augmenter quand la forme du cache change
+const FORMAT = 15; // à augmenter quand la forme du cache change
 const SA = ['Dofus_Data', 'StreamingAssets'];
 
 function gameVersion(dir) {
@@ -118,6 +119,19 @@ function build(dir) {
     Q[q.id] = e;
   }
 
+  // Consignes du journal et dialogues des personnages, rangés à part : lus seulement pour la quête affichée.
+  const msgs = byId('npcmessages'), talk = dialogs.create({ quests, steps, objs, npcs, messages: msgs, text: tr });
+  const params = new Map(); for (const m of msgs.values()) if (m.messageParams.length) params.set(+m.messageId, m.messageParams);
+  const say = t => clean(tr(t)).replace(/\$\w+/g, '').replace(/#(\d)/g, (_, n) => (params.get(t) || ['PN'])[n - 1] === 'PN' ? '@moi' : '…').replace(/\[(?:wait|NO_)[^\]]*\]/g, '').trim();
+  const quote = id => { const m = id > 0 && msgs.get(id); return m ? say(+m.messageId) : ''; };
+  const detail = {};
+  for (const i in Q) {
+    const q = quests.get(+i), d = {}, g = [], h = {}, v = {};
+    q.stepIds.map(k => steps.get(k)).filter(Boolean).forEach((x, n) => { const t = quote(x.dialogId); if (t) g[n] = t; for (const j of x.objectiveIds) { const o = objs.get(j), u = o && quote(o.dialogId); if (u && u !== t) h[j] = u; } });
+    const l = talk.of(q.id); for (const k in l) v[k] = l[k].same ? { same: l[k].same } : (() => { const told = new Set(); return l[k].map(x => ({ s: x.sure, b: x.blocks.map(b => [b.m.map(say).filter(Boolean).join('\n'), b.r.map(say).filter(Boolean)]).filter(b => b[0] && !told.has(b[0]) && told.add(b[0])) })).filter(x => x.b.length); })();
+    if (g.length) d.g = g.map(t => t || ''); if (Object.keys(h).length) d.h = h; if (Object.keys(v).length) d.v = v; if (Object.keys(d).length) detail[i] = d;
+  }
+
   const A = {};
   for (const a of ach.values()) {
     const rw = a.rewardIds.map(i => achRew.get(i)).filter(Boolean);
@@ -193,7 +207,10 @@ function build(dir) {
     I[i] = { n: tr(it.nameId), g: it.iconId, l: it.level, ty: ty ? tr(ty.nameId) : '' }; if (it.recipeIds.length) I[i].u = it.recipeIds.length;
     if (ty && (ty.categoryId === 3 || ty.superTypeId === 14)) I[i].qi = 1;
     const dm = it.dropMonsterIds || [];
-    if (dm.length) I[i].dr = dm.slice(0, 3).map(mname);
+    if (dm.length) {
+      I[i].dr = dm.slice(0, 3).map(mname);
+      const best = dm.map(k => { const m = monsters.get(k), x = m && (m.drops || []).find(y => y.objectId === i); return m && [k, x ? +((x.minDropPercentage + x.maxDropPercentage) / 2).toFixed(1) : 0]; }).filter(Boolean).sort((a, b) => b[1] - a[1]).slice(0, 3); I[i].dm = best; best.forEach(b => usedMon.add(b[0]));
+    }
   }
   const M = {};
   for (const i of usedMon) {
@@ -204,6 +221,8 @@ function build(dir) {
     const fav = subs.has(m.favoriteSubareaId) ? tr(subs.get(m.favoriteSubareaId).nameId) : null;
     if (fav || z.length) e.z = [...new Set([fav, ...z].filter(Boolean))].slice(0, 3);
     if (bossOf[i]) e.dj = bossOf[i];
+    const gr = (m.grades || []).filter(g => g.level), mid = gr[gr.length >> 1]; if (mid) { e.hp = [Math.min(...gr.map(g => g.lifePoints)), Math.max(...gr.map(g => g.lifePoints))]; e.re = [mid.reductionNeutral, mid.reductionEarth, mid.reductionFire, mid.reductionWater, mid.reductionAir]; }
+    const zi = [m.favoriteSubareaId, ...(m.subareas || [])].filter((s, k, l) => l.indexOf(s) === k && zoneRef(s)).slice(0, 3); if (zi.length) e.zi = zi;
     M[i] = e;
   }
 
@@ -214,7 +233,7 @@ function build(dir) {
   const W = {}; for (const k of worlds.values()) W[k.id] = { n: tr(k.nameId), ox: k.origineX, oy: k.origineY, mw: +k.mapWidth.toFixed(3), mh: +k.mapHeight.toFixed(3), W: k.totalWidth, H: k.totalHeight, z: k.zoom.map(z => +z.toFixed(2)).sort((a, b) => a - b) };
   const T = zaaps.map(z => [z.x, z.y, z.w, z.z]);
   return {
-    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, W, T, Z, H, S, F, xp,
+    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, W, T, Z, H, S, F, detail, xp,
     cats: [...cats.values()].sort((a, b) => a.order - b.order).map(c => ({ id: c.id, n: tr(c.nameId) })),
     breeds: list('breeds').map(b => ({ id: b.id, n: tr(b.shortNameId) })).filter(b => b.n).sort((a, b) => a.n.localeCompare(b.n, 'fr')),
     jobs: Object.fromEntries([...jobs.values()].map(j => [j.id, tr(j.nameId)])),
