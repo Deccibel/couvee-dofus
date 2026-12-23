@@ -27,3 +27,4 @@ test('kamas : abonnement, marge et idées à la portée du joueur', opt, () => {
   for (const x of E.money({ ...st, sub: false }).zones) assert(db.S[x.z].f, 'zone réservée aux abonnés');
 });
 test('kamas annoncés dans le chat', opt, () => { const k = X.matcher(db).kamas(['[12:02] Vous avez gagné 1 250 kamas.', '[12:03] Vous avez perdu 2OO kamas.', '3 lots vendus. Montant total : 45 000 Kamas', '[12:04] Bob : je vends 500 kamas']); assert.deepEqual(k, [{ v: 1250, t: 722 }, { v: -200, t: 723 }, { v: 45000, t: -1 }]); });
+test('quêtes terminées prises pour des quêtes en cours', opt, () => { const bad = [1629, 1630, 1631, 1638, 2502, 2511, 2545]; assert.deepEqual(E.surelyDone(mk({ level: 21 }), bad).sort((a, b) => a - b), [1629, 1630, 2502, 2511, 2545]); assert.deepEqual(E.surelyDone(mk({ level: 1 }), [2502, 2545]), []); assert.deepEqual(E.surelyDone(mk({ level: 21 }), [1631, 1638]), []); });

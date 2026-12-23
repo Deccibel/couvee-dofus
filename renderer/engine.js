@@ -313,6 +313,9 @@
       return { all, main, use, road, own: main.filter(x => x.owned).length, path: path.size, pathDone, reach: reach.length, reachDone, todo, quests: can.length, questsDone: can.filter(q => isDone(st, q.id)).length, cats: [...cats.values()].sort((a, b) => (b.open > 0) - (a.open > 0) || b.n / b.t - a.n / a.t || a.t - b.t), last: last.length, useful, weeks, pace, mood };
     }
 
+    // Parmi des quêtes dites « en cours », celles qui sont forcément terminées : prérequis d'une autre, ou tutoriel depuis longtemps passé.
+    function surelyDone(st, ids) { const l = ids.filter(i => Q[i]), out = new Set(l.filter(i => Q[i].c === 24 && st.level >= 10)); for (const i of l) for (const q of closure(st, i)) if (q !== i && l.includes(q)) out.add(q); return [...out]; }
+
     // --- kamas --------------------------------------------------------------------
     const GATHER = [28, 26, 2, 24, 36];
     let wanted = null; // objet → quêtes qui le réclament : autant de joueurs qui en cherchent
@@ -366,7 +369,7 @@
       return [...out];
     }
 
-    return { parse, evalNode, status, questDeps, minLevel, notes, questReward, duration, achQuests, isLong, seasonal, achState, plan, shopping, suggest, route, dungeonsFor, closure, goal, money, cost, subscription, source, demand, jobLv, GATHER, levelSpan, levelFor, listed, alignLevel, questImpossible, objQuest };
+    return { parse, evalNode, status, questDeps, minLevel, notes, questReward, duration, achQuests, isLong, seasonal, achState, plan, shopping, suggest, route, dungeonsFor, closure, surelyDone, goal, money, cost, subscription, source, demand, jobLv, GATHER, levelSpan, levelFor, listed, alignLevel, questImpossible, objQuest };
   }
 
   // --- rapprochement des textes lus à l'écran avec les noms de quêtes --------------

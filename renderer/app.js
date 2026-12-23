@@ -61,7 +61,7 @@ const it = (g, c = '') => im('it/' + g, c);
 const slot = (g, n, c = '', t = '') => `<span class="slot ${c}" title="${esc(t)}">${it(g)}${n > 1 ? `<em>${nf(n)}</em>` : ''}</span>`;
 const pos = p => p && p.x !== undefined ? `<button class="pos" data-go="${p.x},${p.y}" title="Copier /travel ${p.x},${p.y}${p.zp ? `&#10;Zaap le plus proche : ${esc(p.zp[0])} [${p.zp[1]},${p.zp[2]}]` : ''}">${p.x}, ${p.y}</button>` : '';
 // Une position mène toujours à une vraie carte ; « i » dit ce qu'il y a derrière la porte.
-const inner = p => p && p.i ? `<span class="in">${p.x === undefined ? esc(p.i.n) : p.i.n === p.z ? 'puis entre dans le bâtiment' : `puis entre : ${esc(p.i.n)}${p.i.x !== undefined ? ` [${p.i.x}, ${p.i.y}]` : ''}`}</span>` : '';
+const inner = p => p && p.i ? `<span class="in">${p.x === undefined ? esc(p.i.n) : p.i.n === p.z ? 'puis entre dans le bâtiment' : `puis entre : ${esc(p.i.n)}`}</span>` : '';
 const where = p => p ? [p.x !== undefined ? esc(p.z || '') : '', inner(p), p.zp ? `<span class="zp">${mi('zaap')}${esc(p.zp[0])}${p.zp[4] ? `, à ${pl(p.zp[4], 'map')}` : ''}</span>` : p.x !== undefined ? 'pas de zaap dans ce monde' : ''].filter(Boolean).join(' · ').replace(' · <span class="zp">', ' <span class="zp">') : '';
 const spots = p => !p ? [] : [p.w && p.x !== undefined ? p : null, p.i && p.i.w ? { x: p.i.x, y: p.i.y, w: p.i.w, z: p.i.n } : null].filter(Boolean);
 const DP = id => db.P.find(p => p.id === id);
@@ -104,6 +104,9 @@ function objs(id, only) {
 }
 
 // --- cartes ---------------------------------------------------------------------------
+const noMap = `<div class="nomap">${mi('world')}<span>Le jeu n’indique aucun lieu pour cette quête.</span></div>`;
+// Répare un profil où une ancienne analyse a rangé des quêtes terminées parmi les quêtes en cours.
+function repair(p) { const l = E.surelyDone(p, Object.keys(p.active).map(Number).filter(i => !p.done[i])); if (!l.length) return; for (const i of l) for (const q of E.closure(p, i)) { p.done[q] = 1; delete p.active[q]; } if (p.follow && p.done[p.follow]) p.follow = +Object.keys(p.active)[0] || null; if (p.read) p.redo = 1; }
 function questMap(slotName, id) {
   const p = me(), q = db.Q[id], dn = !!p.done[id], pins = []; let n = 0; const started = p.active[id] || q.s.some(s => s.o.some(o => p.obj[o.id]));
   if (!started && !dn) for (const x of (q.sp || []).slice(0, 3)) for (const s of spots(x.p)) pins.push({ ...s, c: pins.length ? 'start' : 'start cur', ic: 'ico/exclamationMark', t: esc('Commencer : ' + x.npc), pr: 9, o: 0 });
@@ -140,8 +143,8 @@ function now() {
   const qm = q && questMap(mini ? 'mini' : 'now', f);
   if (mini) return `${qm ? mapBox(qm, 'mini') : ''}${card}<button class="btn" data-act="mini" style="width:100%;margin-top:10px">Agrandir</button>`;
   const near = E.dungeonsFor(p).filter((d, i, l) => l.findIndex(x => x.n === d.n) === i); const rt = E.route(p, sug, 6, q && q.c); const n = 8 + ui.more; const dj = near.slice(0, 6);
-  const ask = !p.read ? `<section class="ask">${im(headIm(p))}<div class="grow"><b>Couvée peut lire ton personnage toute seule</b><p class="sm">Niveau, quêtes en cours et quêtes terminées, directement dans la fenêtre de Dofus.</p></div><button class="btn pri" data-act="scan">Analyser mon perso</button></section>` : '';
-  return `${ask}${goalStrip()}<div class="play ${qm ? '' : 'solo'}">${card}${mapBox(qm)}</div>
+  const ask = p.redo ? `<section class="ask">${im(headIm(p))}<div class="grow"><b>Relance l’analyse de ton personnage</b><p class="sm">La dernière avait pris des quêtes terminées pour des quêtes en cours. C’est corrigé.</p></div><button class="btn pri" data-act="scan">Analyser mon perso</button></section>` : !p.read ? `<section class="ask">${im(headIm(p))}<div class="grow"><b>Couvée peut lire ton personnage toute seule</b><p class="sm">Niveau, quêtes en cours et quêtes terminées, directement dans la fenêtre de Dofus.</p></div><button class="btn pri" data-act="scan">Analyser mon perso</button></section>` : '';
+  return `${ask}${goalStrip()}<div class="play ${q ? '' : 'solo'}">${card}${q ? mapBox(qm) || noMap : ''}</div>
   ${rt && rt.list.length > 1 ? `<section class="pan">${band('Ton enchaînement', `<span class="sm">${esc(catName(rt.cat))} · environ <b class="xp">${nf(rt.xp)} XP</b>${rt.to > p.level ? ` · niveau <b>${rt.to}</b> à l’arrivée` : ''}</span>`)}<div class="chain">${rt.list.map((s, i) => qtile(s.id, i + 1)).join(`<span class="arw">${mi('chevronRight')}</span>`)}</div></section>` : ''}
   <div class="two"><section class="pan">${band('Quêtes conseillées', `<span class="seg">${[['mix', 'Équilibré'], ['xp', 'XP'], ['dofus', 'Dofus']].map(([k, t]) => `<button data-sort="${k}" class="${ui.sort === k ? 'on' : ''}">${t}</button>`).join('')}</span>`)}
     <div class="ql">${sug.filter(s => s.id !== f).slice(0, n).map(s => qrow(s.id, s)).join('') || '<div class="empty">Rien d’autre à ton niveau.</div>'}</div>${sug.length > n + 1 ? '<button class="btn ghost" data-act="more">Voir plus</button>' : ''}</section>
@@ -240,7 +243,7 @@ function sheet() {
   el.innerHTML = `<div class="shead">${thumb(id, 'xl')}<div class="grow"><div class="row"><span class="tag ${LABEL[s][1]}">${LABEL[s][0]}</span><span class="sm mut">Niv. ${q.l} · ${esc(catName(q.c))}</span></div><h2>${esc(q.n)}</h2><div class="row rew"><span>${mi('experience', 'xp')} <b class="xp">${nf(r.xp)}</b></span><span>${mi('kamas', 'ka')} <b class="ka">${nf(r.ka)}</b></span></div></div><button class="x" data-act="close" aria-label="Fermer">${mi('cross')}</button></div>
   ${ml > p.level || nt.length ? `<p class="sm" style="margin-top:8px">${[ml > p.level ? `<span class="warn">Il faut être niveau ${ml}</span>` : '', nt.length ? `Conditions : ${esc(nt.join(', '))}` : ''].filter(Boolean).join('<br>')}</p>` : ''}
   <div class="row wrap" style="margin:14px 0">${s === 'done' ? `<button class="btn" data-reopen="${id}">Pas encore terminée</button>` : `<button class="btn pri" data-follow="${id}">Suivre</button><button class="btn" data-done="${id}">Quête terminée</button>`}</div>
-  ${mapBox(questMap('sheet', id))}
+  ${mapBox(questMap('sheet', id)) || noMap}
   ${q.sp ? `<section>${band('Où la prendre')}${q.sp.slice(0, 2).map(x => `<div class="obj"><span class="box">${mi('exclamationMark')}</span><span class="op">${mi('chat')}</span><span class="t"><b>${esc(x.npc)}</b><span class="sm mut blk">${where(x.p)}</span></span>${pos(x.p)}</div>`).join('')}</section>` : ''}
   ${d.length ? `<section>${band('À terminer avant')}<div class="qts">${d.map(i => qtile(i)).join('')}</div></section>` : ''}
   <section>${band('Étapes')}${objs(id)}</section>
@@ -304,7 +307,7 @@ function welcome() {
     <p class="sm mut">Couvée regarde seulement l’image de la fenêtre, ne touche pas au jeu et n’envoie rien. Ankama n’autorise officiellement aucun logiciel tiers : tu l’utilises en connaissance de cause.</p>
     <div class="row" style="margin-top:16px"><button class="btn ghost" data-act="manual">${first ? 'Saisir à la main' : 'Modifier à la main'}</button><span class="grow"></span>${first ? '' : '<button class="btn" data-act="cancel">Annuler</button>'}<button class="btn pri" data-act="scan-go">Lancer l’analyse</button></div></div>`; Icons.scan($('#modal'));
 }
-function startScan() { S.settings.auto = $('#keep') ? $('#keep').checked : S.settings.auto; scan = { who: null, level: 0, act: new Map(), fin: new Map(), btn: false, tab: 'act', total: 0, msg: 'Ouvre Dofus et connecte ton personnage.' }; api.save(S); drawScan(); api.scanMode('import'); }
+function startScan() { S.settings.auto = $('#keep') ? $('#keep').checked : S.settings.auto; scan = { who: null, level: 0, act: new Map(), fin: new Map(), btn: false, tab: 'act', total: 0, seg: new Set(), last: new Set(), msg: 'Ouvre Dofus et connecte ton personnage.' }; api.save(S); drawScan(); api.scanMode('import'); }
 function drawScan() {
   const c = scan, p = c.who && byName(c.who), nQ = c.act.size + c.fin.size; const of = k => [...c[k].values()].map(f => ({ ...f, k })).reverse(); const l = c.tab === 'fin' ? [...of('fin'), ...of('act')] : [...of('act'), ...of('fin')];
   const st = (ok, on, img, t, d) => `<div class="sst ${ok ? 'ok' : on ? 'on' : ''}"><span class="n">${ok ? mi('checkboxActive') : im(img)}</span><div class="grow"><b>${t}</b><p class="sm mut">${d}</p></div></div>`;
@@ -328,13 +331,18 @@ function readScan(r) {
     const b = L.map(l => /voir les qu\S{1,3}tes termin\S{1,4}\s*\(?\s*([\dOoIl| .]+)?/i.exec(l)).find(Boolean); if (b) { c.btn = true; if (!c.hand) c.tab = 'act'; const n = parseInt((b[1] || '').replace(/[oO]/g, '0').replace(/[Il|]/g, '1').replace(/\D/g, ''), 10); if (n) c.total = n; }
     const hits = []; for (const l of L) { if (/^\W{0,2}\d{1,2}[:.]\d{2}/.test(l)) continue; const m = M.find(l.replace(/^\W+|\s*\(?niv\S*\s*\d+\)?\s*$/gi, '')); if (m && m.d <= 2) hits.push(m); }
     if (hits.length && c.btn && !b && !c.hand && c.tab === 'act' && hits.some(m => !m.ids.some(i => c.act.has(i)))) c.tab = 'fin'; // le bouton a disparu : la liste affichée est celle des terminées
+    // Liste affichée = suite de lectures qui se recouvrent. Si une quête y est le prérequis d'une autre, c'est la liste des terminées, même si le bouton n'a pas été lu.
+    if (hits.length) {
+      const ids = hits.map(m => m.ids.find(i => c.act.has(i) || c.fin.has(i)) || Engine.choose(E, p, m.ids, 'new')); if (!ids.some(i => c.last.has(i))) c.seg = new Set(); c.last = new Set(ids); for (const i of ids) c.seg.add(i);
+      if (!b && !c.hand && c.tab === 'act' && E.surelyDone({ ...p, level: c.level || p.level }, [...c.seg]).length) { c.tab = 'fin'; for (const i of c.seg) if (c.act.has(i)) { c.act.delete(i); c.fin.set(i, { id: i }); } }
+    }
     for (const m of hits) { const was = m.ids.find(i => c.fin.has(i)); if (was && b && !c.hand) { c.fin.delete(was); c.act.set(was, { id: was }); } if (m.ids.some(i => c.act.has(i) || c.fin.has(i))) continue; const id = Engine.choose(E, p, m.ids, c.tab === 'fin' ? 'done' : 'new'); if (!(c.tab === 'fin' ? c.fin : c.act).has(id)) (c.tab === 'fin' ? c.fin : c.act).set(id, { id }); }
   }
   if (b4 !== JSON.stringify([c.msg, c.level, c.tab, c.total, c.act.size, c.fin.size, c.who])) drawScan();
 }
 function endScan(ok) {
   const c = scan; scan = null; $('#modal').innerHTML = ''; if (!c) return idle(); const p = c.who ? byName(c.who) : me(); if (!p) { idle(); return welcome(); } if (!ok) { idle(); return render(); }
-  const snap = JSON.stringify(p); let n = 0; if (c.level) setLevel(c.level); for (const i of c.fin.keys()) for (const q of E.closure(p, i)) if (!c.act.has(q)) { if (!p.done[q]) n++; p.done[q] = 1; delete p.active[q]; }
+  const snap = JSON.stringify(p); let n = 0; if (c.level) setLevel(c.level); for (const i of E.surelyDone(p, [...c.act.keys()])) { c.act.delete(i); c.fin.set(i, { id: i }); } delete p.redo; for (const i of c.fin.keys()) for (const q of E.closure(p, i)) if (!c.act.has(q)) { if (!p.done[q]) n++; p.done[q] = 1; delete p.active[q]; }
   for (const i of c.act.keys()) { for (const q of E.closure(p, i)) if (q !== i && !c.act.has(q)) { if (!p.done[q]) n++; p.done[q] = 1; delete p.active[q]; } delete p.done[i]; p.active[i] = 1; } if (!p.follow || p.done[p.follow]) p.follow = [...c.act.keys()][0] || null;
   if (c.level || n || c.act.size) p.read = Date.now(); if (p.auto && c.level) { p.aims = defaultAims(p); delete p.auto; }
   view = 'now'; save(); refresh(); idle(); render(); toast(`${p.name} : niveau ${p.level}, ${pl(n, 'quête cochée', 'quêtes cochées')}, prérequis compris.`, 'Annuler', () => { S.profiles[S.profiles.findIndex(x => x.id === p.id)] = JSON.parse(snap); save(); refresh(); render(); });
@@ -447,5 +455,5 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#mo
   try { const f = await api.fonts(); await Promise.all(Object.entries(f).map(async ([n, d]) => { const [fam, w] = n.split('-'); const ff = new FontFace(fam, Uint8Array.from(atob(d), c => c.charCodeAt(0)).buffer, { weight: { Regular: '400', Medium: '500', SemiBold: '600', Bold: '700' }[w] }); document.fonts.add(await ff.load()); })); } catch {}
   if (!S.profiles.length) { $('#app').innerHTML = '<div class="load"></div>'; return welcome(); }
   if (!me()) S.current = S.profiles[0].id;
-  refresh(); idle(); render();
+  S.profiles.forEach(repair); save(); refresh(); idle(); render();
 })();

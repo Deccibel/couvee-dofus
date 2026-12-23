@@ -25,5 +25,8 @@ app.whenReady().then(async () => {
   await js("document.querySelector('[data-act=scan-ok]').click()"); await wait(900); const r = await js('({l:me().level,d:Object.keys(me().done).length,a:Object.keys(me().active).map(Number),n:S.profiles.length,read:!!me().read,aims:me().aims.length})');
   check('profil rempli', r.l === 47 && r.n === 1 && r.read && r.aims === 3 && r.d >= F.length - 1 && A.every(i => r.a.includes(i)), JSON.stringify(r)); fs.writeFileSync(path.join(out, '12-apres.png'), (await w.webContents.capturePage()).toPNG());
   const lv = L => js(`onScan(${JSON.stringify({ mode: 'chat', ok: true, game: true, title, lines: L })})`); await lv(['Deccitest', 'NIV. 48 BELLAPHONE']); const one = await js('me().level'); await lv(['Deccitest', 'NIV. 48 BELLAPHONE']); check('niveau suivi en jeu après deux lectures', one === 47 && (await js('me().level')) === 48);
+  // journal ouvert directement sur les terminées, bouton jamais lu
+  await js("S.profiles[0].done={};S.profiles[0].active={};refresh();startScan()"); await push([]); const names = await js('[1629,1630,1631,1638,2502,2511,2545].map(i=>db.Q[i].n)'); await push(['Deccitest', 'NIV. 21 BELLAPHONE']); await push(names); const z = await js('[scan.act.size,scan.fin.size,scan.tab]'); check('liste des terminées reconnue sans le bouton', z.join() === '0,7,fin', z.join());
+  await js("startScan()"); await push([]); await push(N.act.map(q => q[1])); const y = await js('[scan.act.size,scan.fin.size,scan.tab]'); check('vraies quêtes en cours laissées en cours', y.join() === `${N.act.length},0,act`, y.join());
   app.exit(bad ? 1 : 0);
 });
