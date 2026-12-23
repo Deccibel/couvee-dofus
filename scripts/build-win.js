@@ -24,9 +24,9 @@ run(process.execPath, [
   `--extra-resource=${helper}`,
   '--asar', '--overwrite', `--ignore=${ignore}`,
   `--app-version=${pkg.version}`, `--build-version=${pkg.version}`,
-  '--app-copyright=Couvée',
-  '--win32metadata.CompanyName=Couvée', '--win32metadata.ProductName=Couvée',
-  '--win32metadata.FileDescription=Couvée', '--win32metadata.InternalName=Couvee',
+  '--app-copyright=Astrolabe',
+  '--win32metadata.CompanyName=Astrolabe', '--win32metadata.ProductName=Astrolabe',
+  '--win32metadata.FileDescription=Astrolabe', '--win32metadata.InternalName=Couvee',
   '--win32metadata.OriginalFilename=Couvee.exe',
 ]);
 const appDir = path.join(DIST, 'Couvee-win32-x64');

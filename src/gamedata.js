@@ -4,9 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const { loadTable, loadI18n } = require('./unity');
 const places = require('./places');
-const dialogs = require('./dialogs');
 
-const FORMAT = 15; // à augmenter quand la forme du cache change
+const FORMAT = 16; // à augmenter quand la forme du cache change
 const SA = ['Dofus_Data', 'StreamingAssets'];
 
 function gameVersion(dir) {
@@ -119,18 +118,6 @@ function build(dir) {
     Q[q.id] = e;
   }
 
-  // Consignes du journal et dialogues des personnages, rangés à part : lus seulement pour la quête affichée.
-  const msgs = byId('npcmessages'), talk = dialogs.create({ quests, steps, objs, npcs, messages: msgs, text: tr });
-  const params = new Map(); for (const m of msgs.values()) if (m.messageParams.length) params.set(+m.messageId, m.messageParams);
-  const say = t => clean(tr(t)).replace(/\$\w+/g, '').replace(/#(\d)/g, (_, n) => (params.get(t) || ['PN'])[n - 1] === 'PN' ? '@moi' : '…').replace(/\[(?:wait|NO_)[^\]]*\]/g, '').trim();
-  const quote = id => { const m = id > 0 && msgs.get(id); return m ? say(+m.messageId) : ''; };
-  const detail = {};
-  for (const i in Q) {
-    const q = quests.get(+i), d = {}, g = [], h = {}, v = {};
-    q.stepIds.map(k => steps.get(k)).filter(Boolean).forEach((x, n) => { const t = quote(x.dialogId); if (t) g[n] = t; for (const j of x.objectiveIds) { const o = objs.get(j), u = o && quote(o.dialogId); if (u && u !== t) h[j] = u; } });
-    const l = talk.of(q.id); for (const k in l) v[k] = l[k].same ? { same: l[k].same } : (() => { const told = new Set(); return l[k].map(x => ({ s: x.sure, b: x.blocks.map(b => [b.m.map(say).filter(Boolean).join('\n'), b.r.map(say).filter(Boolean)]).filter(b => b[0] && !told.has(b[0]) && told.add(b[0])) })).filter(x => x.b.length); })();
-    if (g.length) d.g = g.map(t => t || ''); if (Object.keys(h).length) d.h = h; if (Object.keys(v).length) d.v = v; if (Object.keys(d).length) detail[i] = d;
-  }
 
   const A = {};
   for (const a of ach.values()) {
@@ -233,7 +220,7 @@ function build(dir) {
   const W = {}; for (const k of worlds.values()) W[k.id] = { n: tr(k.nameId), ox: k.origineX, oy: k.origineY, mw: +k.mapWidth.toFixed(3), mh: +k.mapHeight.toFixed(3), W: k.totalWidth, H: k.totalHeight, z: k.zoom.map(z => +z.toFixed(2)).sort((a, b) => a - b) };
   const T = zaaps.map(z => [z.x, z.y, z.w, z.z]);
   return {
-    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, W, T, Z, H, S, F, detail, xp,
+    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, W, T, Z, H, S, F, xp,
     cats: [...cats.values()].sort((a, b) => a.order - b.order).map(c => ({ id: c.id, n: tr(c.nameId) })),
     breeds: list('breeds').map(b => ({ id: b.id, n: tr(b.shortNameId) })).filter(b => b.n).sort((a, b) => a.n.localeCompare(b.n, 'fr')),
     jobs: Object.fromEntries([...jobs.values()].map(j => [j.id, tr(j.nameId)])),

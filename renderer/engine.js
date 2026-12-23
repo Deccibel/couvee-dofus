@@ -279,7 +279,9 @@
         out.push({ id, s, xp: r.xp, ka: r.ka, pct, du, dofus: d, unlocks: unlocks.get(id) || 0, score, eff });
       }
       const by = { mix: (a, b) => b.score - a.score, xp: (a, b) => (b.eff - a.eff) || b.xp - a.xp, dofus: (a, b) => b.dofus.length - a.dofus.length || b.score - a.score };
-      return out.sort(by[opts.sort || 'mix'] || by.mix);
+      out.sort(by[opts.sort || 'mix'] || by.mix); const z = opts.zone && zone(st, opts.zone); if (!z || !z.ready.some(q => !(st.skip && st.skip[q]))) return out;
+      const at = new Map(z.ready.map((q, i) => [q, i])), had = new Map(out.map(x => [x.id, x])); // une zone à finir : elle d'abord, dans son ordre, et rien d'autre
+      return z.ready.filter(q => !(st.skip && st.skip[q])).map(q => { if (had.has(q)) return had.get(q); const r = questReward(st, q); return { id: q, s: status(st, q), xp: r.xp, ka: r.ka, pct: span === Infinity ? 0 : r.xp / span, du: Math.max(.25, duration(q)), dofus: use.get(q) || [], unlocks: unlocks.get(q) || 0, score: 10, eff: 0 }; }).sort((a, b) => at.get(a.id) - at.get(b.id));
     }
     // Étape conseillée : les quêtes d'une même zone enchaînées, et le niveau atteint à la fin.
     function route(st, sug, n = 6, cat = 0) {
@@ -295,6 +297,21 @@
     }
     // --- objectif : tous les Dofus et un maximum de quêtes ------------------------
     const countable = Object.values(Q).filter(q => !HIDDEN_CATS.has(q.c) && !q.ev && !SEASON_CATS.has(q.c) && !(q.rep && q.rep !== -1) && q.s.length);
+    // --- zone par zone --------------------------------------------------------------
+    const START = 19; // Incarnam
+    const away = id => { const q = Q[id], w = p => p && p.a, home = q.sp && q.sp[0] && w(q.sp[0].p), l = q.s.flatMap(s => s.o).map(o => w(o.p)).filter(Boolean); return home && l.length && l[l.length - 1] !== home ? 1 : 0; }; // la quête emmène hors de la zone
+    function zone(st, c) {
+      const l = countable.filter(q => q.c === c && !questImpossible(st, q.id)).map(q => q.id), z = { c, t: 0, n: 0, ready: [], later: [], done: [], next: 0, lv: 200 }; const need = q => Math.max(Q[q].l, minLevel(q));
+      const depth = new Map(), dep = (q, s = new Set()) => { if (depth.has(q)) return depth.get(q); if (s.has(q)) return 0; s.add(q); const d = questDeps(st, q).filter(x => Q[x] && Q[x].c === c); const v = d.length ? 1 + Math.max(...d.map(x => dep(x, s))) : 0; depth.set(q, v); return v; };
+      for (const q of l) {
+        if (isDone(st, q)) { z.done.push(q); z.t++; z.n++; continue; } z.t++;
+        const s = status(st, q); z.lv = Math.min(z.lv, need(q)); if (s === 'active' || (s === 'ready' && need(q) <= st.level + 5)) z.ready.push(q); else { z.later.push(q); if (s !== 'locked' || need(q) > st.level) { const n = need(q); if (n > st.level && (!z.next || n < z.next)) z.next = n; } }
+      }
+      const by = (a, b) => (status(st, b) === 'active') - (status(st, a) === 'active') || away(a) - away(b) || dep(a) - dep(b) || Q[a].l - Q[b].l || a - b; z.ready.sort(by); z.later.sort((a, b) => dep(a) - dep(b) || Q[a].l - Q[b].l || a - b); z.done.sort((a, b) => Q[a].l - Q[b].l || a - b); return z;
+    }
+    const zones = st => [...new Set(countable.map(q => q.c))].map(c => zone(st, c)).filter(z => z.t);
+    // Zone à finir d'abord proposée à un personnage qui n'a rien choisi
+    const firstZone = st => { if (st.level > 30) return 0; const z = zone(st, START); return z.t && z.n < z.t ? START : 0; };
     function goal(st, now = Date.now()) {
       const all = db.P.filter(P => P.st.length || P.pre.length).map(P => plan(st, P.id)); const main = all.filter(x => !x.P.ev);
       const use = new Map(); for (const x of all) for (const q of x.quests) { if (!use.has(q)) use.set(q, []); use.get(q).push(x.P.id); }
@@ -369,7 +386,7 @@
       return [...out];
     }
 
-    return { parse, evalNode, status, questDeps, minLevel, notes, questReward, duration, achQuests, isLong, seasonal, achState, plan, shopping, suggest, route, dungeonsFor, closure, surelyDone, goal, money, cost, subscription, source, demand, jobLv, GATHER, levelSpan, levelFor, listed, alignLevel, questImpossible, objQuest };
+    return { parse, evalNode, status, questDeps, minLevel, notes, questReward, duration, achQuests, isLong, seasonal, achState, plan, shopping, suggest, route, dungeonsFor, closure, surelyDone, goal, zone, zones, firstZone, money, cost, subscription, source, demand, jobLv, GATHER, levelSpan, levelFor, listed, alignLevel, questImpossible, objQuest };
   }
 
   // --- rapprochement des textes lus à l'écran avec les noms de quêtes --------------

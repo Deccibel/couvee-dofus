@@ -1,3 +1,27 @@
 <!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:transparent;overflow:hidden}svg{display:block;width:100vw;height:100vh}</style>
-<svg viewBox="0 0 256 256"><rect x="8" y="8" width="240" height="240" rx="56" fill="#1d3a34"/><clipPath id="e"><path d="M128 34c42 0 70 62 70 108 0 44-30 78-70 78s-70-34-70-78C58 96 86 34 128 34z"/></clipPath>
-<g clip-path="url(#e)"><rect width="256" height="256" fill="#f3ead2"/><path d="M0 132l32-22 32 22 32-22 32 22 32-22 32 22 32-22 32 22v124H0z" fill="#f5bd41"/><path d="M0 172l32-22 32 22 32-22 32 22 32-22 32 22 32-22 32 22v84H0z" fill="#e2783f"/><ellipse cx="104" cy="84" rx="12" ry="22" fill="#fff" opacity=".7" transform="rotate(22 104 84)"/></g></svg>
+<svg id="s" viewBox="0 0 256 256"></svg>
+<script>
+// Astrolabe doré sur ciel de nuit. En petit (64 px et moins), les graduations et les étoiles disparaissent et les formes s'épaississent.
+const small = innerWidth <= 64;
+const C = 128, Y = 138, pt = (r, a, cy = Y) => { const t = (a - 90) * Math.PI / 180; return [(C + r * Math.cos(t)).toFixed(2), (cy + r * Math.sin(t)).toFixed(2)]; };
+const line = (r1, r2, a, w, c) => { const [x, y] = pt(r1, a), [u, v] = pt(r2, a); return `<path d="M${x} ${y}L${u} ${v}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`; };
+const star = (x, y, R, k = .3, rot = 0) => { let d = ''; for (let i = 0; i < 8; i++) { const r = i % 2 ? R * k : R, t = (i * 45 + rot - 90) * Math.PI / 180; d += `${i ? 'L' : 'M'}${(x + r * Math.cos(t)).toFixed(2)} ${(y + r * Math.sin(t)).toFixed(2)}`; } return d + 'z'; };
+const defs = `<defs>
+<radialGradient id="bg" cx=".5" cy=".3" r=".9"><stop offset="0" stop-color="#2f6fb0"/><stop offset=".45" stop-color="#1c3b7c"/><stop offset="1" stop-color="#0c1238"/></radialGradient>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3c0"/><stop offset=".35" stop-color="#ffd166"/><stop offset=".7" stop-color="#e79a27"/><stop offset="1" stop-color="#a85f12"/></linearGradient>
+<linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff7d6"/><stop offset=".5" stop-color="#ffcf57"/><stop offset="1" stop-color="#c97a18"/></linearGradient>
+<radialGradient id="pl" cx=".42" cy=".34" r=".8"><stop offset="0" stop-color="#2a6d9e"/><stop offset=".6" stop-color="#143a6b"/><stop offset="1" stop-color="#0a1c40"/></radialGradient>
+<radialGradient id="j" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#eaffd0"/><stop offset=".35" stop-color="#9bea45"/><stop offset="1" stop-color="#2f8f1f"/></radialGradient>
+<radialGradient id="h" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#9ff0ff" stop-opacity=".55"/><stop offset="1" stop-color="#9ff0ff" stop-opacity="0"/></radialGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#040818" flood-opacity=".65"/></filter><clipPath id="k"><rect x="6" y="6" width="244" height="244" rx="58"/></clipPath></defs>`;
+const back = `<rect x="6" y="6" width="244" height="244" rx="58" fill="url(#bg)"/><g clip-path="url(#k)"><circle cx="128" cy="136" r="128" fill="url(#h)"/>${small ? '' : [[36, 52, 5], [216, 60, 6.5], [30, 206, 5.5], [224, 212, 4.5], [60, 28, 3.5], [196, 28, 3]].map(([x, y, r]) => `<path d="${star(x, y, r, .28)}" fill="#dff6ff" opacity=".9"/>`).join('')}</g><rect x="8.500" y="8.500" width="239" height="239" rx="55.500" fill="none" stroke="#fff" stroke-opacity=".2" stroke-width="5"/>`;
+let art = '';
+const half = (R, w, a, l, d) => `<g transform="rotate(${a} 128 ${Y})"><path d="M128 ${Y - R}L${128 + w} ${Y - w}L128 ${Y}z" fill="${d}"/><path d="M128 ${Y - R}L${128 - w} ${Y - w}L128 ${Y}z" fill="${l}"/></g>`;
+const R = small ? 96 : 93, r = small ? 72 : 77; let t = ''; if (!small) for (let a = 0; a < 360; a += 10) t += line(a % 30 ? 85 : 81.5, 90, a, a % 30 ? 1.8 : 3.2, '#7a4108');
+art = `<g filter="url(#sh)"><path d="M128 10a19 19 0 1 1 0 38 19 19 0 0 1 0-38zm0 10.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17z" fill="url(#g2)" fill-rule="evenodd"/><path d="M103 56c8-14 42-14 50 0z" fill="url(#g2)"/>
+  <circle cx="128" cy="${Y}" r="${R}" fill="url(#g)"/><circle cx="128" cy="${Y}" r="${r}" fill="url(#pl)" stroke="#7a4108" stroke-width="2.500"/>${t}<circle cx="128" cy="${Y}" r="${R - 1.5}" fill="none" stroke="#fff3c0" stroke-opacity=".65" stroke-width="2"/></g>
+  ${small ? '' : `<g fill="none" stroke="url(#g)"><circle cx="128" cy="${Y - 14}" r="50" stroke-width="5"/><path d="M58 ${Y + 26}q70 40 140 0" stroke-width="4"/></g>`}
+  <g filter="url(#sh)">${[45, 135, 225, 315].map(a => half(small ? 58 : 56, small ? 15 : 13, a, '#a6e4ff', '#3a8fd6')).join('')}${[0, 90, 180, 270].map(a => half(small ? 86 : 84, small ? 22 : 18, a, '#fff6cf', '#e8961f')).join('')}</g>
+  <circle cx="128" cy="${Y}" r="${small ? 21 : 17}" fill="url(#g2)" stroke="#6b3a0a" stroke-width="2.500"/><circle cx="128" cy="${Y}" r="${small ? 14 : 11}" fill="url(#j)"/><ellipse cx="124" cy="${Y - 4}" rx="4" ry="2.600" fill="#fff" opacity=".9"/>`;
+document.getElementById('s').innerHTML = `${defs}${back}<g transform="translate(6.400 8) scale(.95)">${art}</g>`;
+</script>

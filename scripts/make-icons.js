@@ -1,5 +1,5 @@
 'use strict';
-// Génère assets/icon.png, icon.ico et tray*.png (rendu hors écran) : electron scripts/make-icons.js
+// Génère assets/icon.png et icon.ico (rendu hors écran) : electron scripts/make-icons.js
 const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow, dialog } = require('electron');
@@ -44,7 +44,6 @@ app.whenReady().then(async () => {
   const pick = (px) => (px <= 32 ? small : big).resize({ width: px, height: px, quality: 'best' }).toPNG();
   fs.writeFileSync(path.join(ASSETS, 'icon.png'), pick(256));
   fs.writeFileSync(path.join(ASSETS, 'icon.ico'), ico([16, 24, 32, 48, 64, 128, 256].map((px) => ({ size: px, data: pick(px) }))));
-  for (const [n, px] of [['tray.png', 16], ['tray@1.25x.png', 20], ['tray@1.5x.png', 24], ['tray@2x.png', 32]]) fs.writeFileSync(path.join(ASSETS, n), pick(px));
   console.log('icônes ok');
   app.exit(0);
 });

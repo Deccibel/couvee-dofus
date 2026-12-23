@@ -61,6 +61,9 @@ const SOURCES = [
   { f: [...PICTO, 'Items', 'item_assets_2x.bundle'], k: n => 'it/' + base(n) },
   { f: [...PICTO, 'UI', 'class_assets_.bundle'], k: n => /levelUp\/|characterSelection\/|heads\/big\/|symbols\/(?:large|transparent)\//.test(n) && 'cls/' + base(n) },
   { f: [...PICTO, 'UI', 'calendar_assets_.bundle'], k: n => /almanax\//.test(n) && 'alm/' + base(n) },
+  { f: [...PICTO, 'Spells', 'spell_assets_2x.bundle'], k: n => 'sp/' + base(n).replace('sort_', '') },
+  { f: [...PICTO, 'UI', 'job_assets_2x.bundle'], k: n => 'job/' + base(n) },
+  { f: [...PICTO, 'UI', 'guidebook_assets_all.bundle'], cat: [...PICTO, 'UI', 'catalog_1.0.bin'], k: n => 'gd/' + base(n) },
   { f: [...AA, 'uiassets_assets_2x.bundle'], k: n => 'ui/' + base(n), big: true },
   { f: [...AA, 'icons_assets_2x.bundle'], k: n => 'ico/' + base(n) },
 ];

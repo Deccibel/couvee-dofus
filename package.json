@@ -1,9 +1,9 @@
 {
   "name": "couvee",
-  "productName": "Couvée",
-  "version": "1.4.0",
-  "description": "Compagnon Dofus : suivi des quêtes, conseils d'XP et plan vers chaque Dofus.",
-  "author": "Couvée",
+  "productName": "Astrolabe",
+  "version": "2.0.0",
+  "description": "Compagnon Dofus : conseils, stuff, classe, métiers, kamas, zones et chemin vers chaque Dofus.",
+  "author": "Astrolabe",
   "main": "src/main.js",
   "private": true,
   "scripts": {
