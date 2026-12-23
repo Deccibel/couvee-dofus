@@ -151,3 +151,6 @@ body.pop { grid-template-rows: 40px auto minmax(0, 1fr) auto; border: 1px solid 
 .ph { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; } .ph .x:disabled { visibility: hidden; } .pt { display: flex; align-items: center; gap: 10px; margin-top: 10px; } .pt h2 { font-size: 16px; line-height: 20px; } .pt .op { width: 34px; flex: none; } .pop .how { margin-left: 0; padding: 0; border: 0; } .nx { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 body.fold { grid-template-rows: 1fr; } body.fold #pmap, body.fold #pbody, body.fold #pfoot { display: none; } body.fold #pbar [data-p=fold] .i { transform: rotate(180deg); } body.fold #pbar [data-p=map], body.fold #pbar [data-p=alpha] { display: none; }
 .ptoast { position: fixed; left: 10px; right: 10px; bottom: 58px; padding: 8px 12px; border-radius: 4px; background: var(--hi); color: var(--dark); font-weight: 600; font-size: 12.5px; }
+
+/* guide */
+.gb .i { width: 15px; height: 15px; color: var(--hi); } .pop .gb { width: 100%; margin-top: 8px; } body.gd { grid-template-rows: 44px 1fr; } .gd #pbar { gap: 6px; padding: 0 6px; } .gd #pbar .sm { color: #e4e2ff; line-height: 14px; font-size: 11px; } .gd #pbar .btn { -webkit-app-region: no-drag; } .gd #pbar .x:disabled { opacity: .35; }

@@ -158,8 +158,9 @@ ipcMain.on('popup-act', (_, a) => {
   else send('popup-act', { p: String(a.p), v: String(a.v ?? ''), of: String(a.of ?? '') });
 });
 ipcMain.handle('detail', (_, id) => readDetail(id));
-// Ouvre le navigateur du joueur sur une recherche qui ne contient que le nom de la quête.
-ipcMain.on('guide', (_, id) => { const q = db && Object.hasOwn(db.Q, id) && db.Q[id]; if (q && !TEST) shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent('Dofus quête "' + q.n + '" guide')); });
+const guide = require('./guidewin')({ TEST, prefs, icon: path.join(__dirname, '..', 'assets', 'icon.ico') });
+ipcMain.handle('guide', (_, id, over) => { const q = db && Object.hasOwn(db.Q, id) && db.Q[id]; return q ? guide.open(q.n, !!over) : { found: false }; });
+ipcMain.on('guide-act', (_, a) => guide.act(a));
 
 function createWindow() {
   Menu.setApplicationMenu(null);
@@ -171,8 +172,8 @@ function createWindow() {
   if (!TEST) win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.on('close', () => { keepBounds(); try { const own = state.settings.pop, s = loadState(); s.settings = { ...s.settings, pop: own, ...(compact ? { compactBounds: win.getBounds(), bounds: normalBounds } : { bounds: win.isMaximized() ? win.getNormalBounds() : win.getBounds() }) }; saveState(s); } catch {} });
-  win.on('closed', () => { win = null; setPopup(false); });
+  win.on('close', () => { keepBounds(); guide.bounds(); try { const own = state.settings.pop, s = loadState(); s.settings = { ...s.settings, pop: own, ...(compact ? { compactBounds: win.getBounds(), bounds: normalBounds } : { bounds: win.isMaximized() ? win.getNormalBounds() : win.getBounds() }) }; saveState(s); } catch {} });
+  win.on('closed', () => { win = null; setPopup(false); guide.close(); });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
@@ -199,4 +200,4 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => { state = loadState(); createWindow(); if (app.isPackaged && !TEST) { setTimeout(autoCheck, 12000); setInterval(autoCheck, 6 * 3600000); } });
 app.on('window-all-closed', () => { stopHelper(); app.quit(); });
 app.on('quit', () => { if (helper) helper.kill(); });
-module.exports = { get win() { return win; }, get pop() { return pop; }, setCompact };
+module.exports = { get win() { return win; }, get pop() { return pop; }, guide, setCompact };

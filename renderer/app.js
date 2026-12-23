@@ -141,7 +141,7 @@ function now() {
       ${act.length > 1 && !pick ? `<select id="follow" aria-label="Quête suivie">${act.map(i => `<option value="${i}" ${i === f ? 'selected' : ''}>${esc(db.Q[i].n)}</option>`).join('')}</select>` : ''}
       ${pick && sp ? `<div class="obj cur first"><span class="box">${mi('exclamationMark')}</span><span class="op">${mi('chat')}</span><span class="t">Parle à <b>${esc(sp.npc)}</b> pour la prendre<span class="sm mut blk">${where(sp.p)}</span></span>${pos(sp.p)}</div><div class="how">${startHow(f)}</div>` : ''}
       <div class="olist">${objs(f, true)}</div>
-      <div class="row wrap acts"><button class="btn pri" data-${pick ? 'follow' : 'done'}="${f}">${pick ? 'Suivre cette quête' : 'Quête terminée'}</button><button class="btn" data-q="${f}">Fiche complète</button>${pick ? `<button class="btn ghost" data-skip="${f}">Pas maintenant</button>` : `<button class="btn ghost" data-drop="${f}">Ne plus suivre</button>`}</div></section>` : '<div class="empty">Plus aucune quête disponible à ton niveau. Monte d’un niveau ou coche tes quêtes terminées.</div>';
+      <div class="row wrap acts"><button class="btn pri" data-${pick ? 'follow' : 'done'}="${f}">${pick ? 'Suivre cette quête' : 'Quête terminée'}</button><button class="btn" data-q="${f}">Fiche complète</button>${guideBig(f)}${pick ? `<button class="btn ghost" data-skip="${f}">Pas maintenant</button>` : `<button class="btn ghost" data-drop="${f}">Ne plus suivre</button>`}</div></section>` : '<div class="empty">Plus aucune quête disponible à ton niveau. Monte d’un niveau ou coche tes quêtes terminées.</div>';
   const qm = q && questMap(mini ? 'mini' : 'now', f);
   if (mini) return `${qm ? mapBox(qm, 'mini') : ''}${card}<button class="btn" data-act="mini" style="width:100%;margin-top:10px">Agrandir</button>`;
   const near = E.dungeonsFor(p).filter((d, i, l) => l.findIndex(x => x.n === d.n) === i); const rt = E.route(p, sug, 6, q && q.c); const n = 8 + ui.more; const dj = near.slice(0, 6);
@@ -244,7 +244,7 @@ function sheet() {
   const next = Object.keys(db.Q).map(Number).filter(i => E.listed(i) && !E.questImpossible(p, i) && E.questDeps(p, i).includes(id)); const u = useOf(id);
   el.innerHTML = `<div class="shead">${thumb(id, 'xl')}<div class="grow"><div class="row"><span class="tag ${LABEL[s][1]}">${LABEL[s][0]}</span><span class="sm mut">Niv. ${q.l} · ${esc(catName(q.c))}</span></div><h2>${esc(q.n)}</h2><div class="row rew"><span>${mi('experience', 'xp')} <b class="xp">${nf(r.xp)}</b></span><span>${mi('kamas', 'ka')} <b class="ka">${nf(r.ka)}</b></span></div></div><button class="x" data-act="close" aria-label="Fermer">${mi('cross')}</button></div>
   ${ml > p.level || nt.length ? `<p class="sm" style="margin-top:8px">${[ml > p.level ? `<span class="warn">Il faut être niveau ${ml}</span>` : '', nt.length ? `Conditions : ${esc(nt.join(', '))}` : ''].filter(Boolean).join('<br>')}</p>` : ''}
-  <div class="row wrap" style="margin:14px 0">${s === 'done' ? `<button class="btn" data-reopen="${id}">Pas encore terminée</button>` : `<button class="btn pri" data-follow="${id}">Suivre</button><button class="btn" data-done="${id}">Quête terminée</button>`}</div>
+  <div class="row wrap" style="margin:14px 0">${s === 'done' ? `<button class="btn" data-reopen="${id}">Pas encore terminée</button>` : `<button class="btn pri" data-follow="${id}">Suivre</button><button class="btn" data-done="${id}">Quête terminée</button>`}${guideBig(id)}</div>
   ${mapBox(questMap('sheet', id)) || noMap}
   ${q.sp ? `<section>${band('Où la prendre')}${q.sp.slice(0, 2).map(x => `<div class="obj"><span class="box">${mi('exclamationMark')}</span><span class="op">${mi('chat')}</span><span class="t"><b>${esc(x.npc)}</b><span class="sm mut blk">${where(x.p)}</span></span>${pos(x.p)}</div>`).join('')}${s === 'done' ? '' : `<div class="how">${startHow(id)}</div>`}</section>` : ''}
   ${d.length ? `<section>${band('À terminer avant')}<div class="qts">${d.map(i => qtile(i)).join('')}</div></section>` : ''}
@@ -408,7 +408,7 @@ document.addEventListener('click', e => {
   if (d.unread) { scan.act.delete(+d.unread); scan.fin.delete(+d.unread); return drawScan(); }
   if (d.go) { const [x, y] = d.go.split(','); return copyPos(x, y); }
   if (d.how) { ui.how[d.how] = d.v === '1'; return render(); }
-  if (d.guide) return api.guide(+d.guide);
+  if (d.guide) return openGuide(+d.guide);
   if (d.act) return act(d.act);
   if (d.obj) return tickObj(+d.obj, +d.of);
   if (d.done) return finish([+d.done]);

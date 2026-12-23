@@ -66,7 +66,9 @@ function how(id, o, si) {
   if (o.t === 0) l.push(`<p class="sm mut">${hint ? "" : "Le jeu n’en dit pas plus sur cette action. "}${guideBtn(id)}</p>`);
   return l.join('');
 }
-const guideBtn = id => `<button class="lnk" data-guide="${id}">Chercher un guide en ligne</button>`;
+const guideBtn = id => `<button class="lnk" data-guide="${id}">Voir le guide Dofus pour les Noobs</button>`;
+const guideBig = id => `<button class="btn gb" data-guide="${id}" title="Ouvre la page de cette quête sur dofuspourlesnoobs.com">${mi('parchment')}Guide Dofus pour les Noobs</button>`;
+async function openGuide(id, over) { const r = await api.guide(id, over); if (!r || !r.found) toast('Pas de page trouvée pour cette quête : une recherche s’ouvre dans ton navigateur.'); }
 function startHow(id) { const q = db.Q[id], sp = q.sp && q.sp[0]; if (!sp) return ''; const t = talkHtml(detail(id), 'start', sp.npc); return `${goLines(sp.p).length ? `<h4>${mi('pin')}Y aller</h4><ul class="do">${goLines(sp.p).join('')}</ul>` : ''}${t || `<h4>${mi('chat')}Quoi dire</h4><p>Parle à <b>${esc(sp.npc)}</b> et accepte la quête.</p>`}`; }
 
 // --- popup de suivi, au premier plan ---------------------------------------------------------------
@@ -82,7 +84,7 @@ function popupView() {
   const html = `<div class="ph"><button class="x" data-p="prevq" ${c.act.length > 1 ? '' : 'disabled'} title="Quête précédente">${mi('chevronLeft')}</button><div class="grow"><b class="cut blk">${esc(q.n)}</b><span class="sm mut">${c.pick ? 'Conseillée' : `${done}/${l.length} étapes`} · niv. ${q.l}${c.act.length > 1 ? ` · quête ${ai + 1} sur ${c.act.length}` : ''}</span></div><button class="x" data-p="nextq" ${c.act.length > 1 ? '' : 'disabled'} title="Quête suivante">${mi('chevronRight')}</button></div>
     <span class="bar"><i style="width:${l.length ? done / l.length * 100 : 0}%"></i></span>
     <div class="pc"><div class="pt"><span class="op">${e ? objPic(e.o) : mi('exclamationMark')}</span><div class="grow"><span class="sm mut">${i < 0 ? 'Départ' : `Étape ${i + 1} sur ${l.length}`}${i === cur ? '' : ok ? ' · faite' : ' · à venir'}</span><h2>${e ? esc(e.o.n) : sp ? `Parle à ${esc(sp.npc)} pour prendre la quête` : 'Prends la quête'}</h2></div>${pos(P)}</div>
-    <div class="how">${e ? how(id, e.o, e.si) : startHow(id)}</div>${next ? `<p class="nx sm"><span class="mut">Ensuite :</span> ${esc(next.o.n)}</p>` : ''}</div>`;
+    ${guideBig(id)}<div class="how">${e ? how(id, e.o, e.si) : startHow(id)}</div>${next ? `<p class="nx sm"><span class="mut">Ensuite :</span> ${esc(next.o.n)}</p>` : ''}</div>`;
   const foot = `<button class="btn s" data-p="back" ${i > (sp ? -1 : 0) ? '' : 'disabled'} title="Étape précédente">${mi('chevronLeft')}</button>${c.pick ? `<button class="btn pri grow" data-p="follow" data-v="${id}">J’ai pris la quête</button>` : i !== cur ? `${ok ? `<button class="btn ghost s" data-p="ok" data-v="${e.o.id}" data-of="${id}">Pas faite</button>` : ''}<button class="btn grow" data-p="now">Étape en cours</button>` : e ? `<button class="btn pri grow" data-p="ok" data-v="${e.o.id}" data-of="${id}">Étape faite</button>` : `<button class="btn pri grow" data-p="done" data-v="${id}">Quête terminée</button>`}<button class="btn s" data-p="fwd" ${i < l.length - 1 ? '' : 'disabled'} title="Étape suivante">${mi('chevronRight')}</button>`;
   return { title: q.n, line: e ? e.o.n : sp ? `Parle à ${sp.npc}` : q.n, html, foot, key: `${id}:${i}`, map: m ? { w: m.w, pins: m.pins.map(({ el, ...x }) => x), key: m.key, path: true } : null };
 }
@@ -99,6 +101,6 @@ api.onPopupAct(a => {
   else if (a.p === 'ok' && db.Q[a.of]) { popAt = null; tickObj(+a.v, +a.of); }
   else if (a.p === 'done' && db.Q[a.v]) finish([+a.v]);
   else if (a.p === 'go') { const [x, y] = a.v.split(','); copyPos(x, y); }
-  else if (a.p === 'guide') api.guide(+a.v);
+  else if (a.p === 'guide') openGuide(+a.v, true);
   else if (a.p === 'closed') { S.settings.popup = false; api.save(S); render(); }
 });
