@@ -1,5 +1,5 @@
 'use strict';
-/* global db, E, ui, me, esc, nf, pl, im, mi, it, slot, band, gauge, qrow, monIm, zoneIm, pos, where, M, save, refresh, render */
+/* global $, db, E, ui, me, esc, nf, pl, im, mi, it, slot, band, gauge, qrow, monIm, zoneIm, pos, where, M, save, refresh, render */
 // --- écran « Kamas » : payer son mois d'abonnement ------------------------------------------------
 const K = p => p.k || (p.k = {});
 const nk = n => Math.abs(n) >= 1e6 ? (n / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' M' : nf(n);
@@ -11,8 +11,9 @@ const day = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' 
 // Une même offrande plusieurs jours de suite ne fait qu'une ligne.
 function almaGroups(l) { const o = []; for (const a of l) { const b = o[o.length - 1]; if (b && b.it === a.it && b.q === a.q) { b.to = a.d; b.n++; } else o.push({ ...a, to: a.d, n: 1 }); } return o; }
 
+const ksum = s => `${s.left ? `Il te manque <b class="ka">${nk(s.left)} kamas</b>${s.perDay !== null ? (s.past ? ', et ton abonnement est terminé' : s.days ? `, soit ${nk(s.perDay)} par jour pendant ${pl(s.days, 'jour')}` : ', et ton abonnement se termine aujourd’hui') : ''}.` : 'Tu as de quoi payer ton prochain mois.'}`;
 function kamas() {
-  const p = me(), k = K(p), s = E.subscription(p), m = E.money(p), al = almaGroups(m.almanax), mine = al.filter(a => a.src.ok); const wk = Date.now() - 7 * 86400000; const lg = (k.log || []).filter(e => e[0] > wk), up = lg.filter(e => e[1] > 0).reduce((t, e) => t + e[1], 0), dn = lg.filter(e => e[1] < 0).reduce((t, e) => t - e[1], 0);
+  const p = me(), k = K(p); if (k.end && k.end < '2020') k.end = ''; /* date tronquée par la 1.2.0 */ const s = E.subscription(p), m = E.money(p), al = almaGroups(m.almanax), mine = al.filter(a => a.src.ok); const wk = Date.now() - 7 * 86400000; const lg = (k.log || []).filter(e => e[0] > wk), up = lg.filter(e => e[1] > 0).reduce((t, e) => t + e[1], 0), dn = lg.filter(e => e[1] < 0).reduce((t, e) => t - e[1], 0);
   const hz = m.harvest[0], fz = m.zones[0], hunt = db.Q[1482], hp = hunt && (hunt.s.flatMap(x => x.o).map(o => o.p).filter(x => x && x.i && /Malle/.test(x.i.n))[0] || (hunt.sp && hunt.sp[0] && hunt.sp[0].p)); const cr = m.crafts.find(c => c.m > 0) || m.crafts.find(c => c.ok === c.n) || m.crafts[0];
   const fld = (l, id, v, u, ph = '') => `<label class="f"><span class="sm mut">${l}</span><span class="row"><input type="text" inputmode="numeric" data-k="${id}" value="${v ? nf(v) : ''}" placeholder="${ph}">${u ? `<span class="sm mut">${u}</span>` : ''}</span></label>`;
   const card = (tag, img, t, d, x = '', c = '') => `<div class="idea ${c}"><div class="row">${im(img + '|ui/resources')}<div class="grow"><span class="tag ${tag === 'Rapide' ? 'go' : tag === 'Chaque jour' ? 'act' : ''}">${tag}</span><h3>${t}</h3></div></div><p class="sm">${d}</p>${x ? `<div class="row wrap">${x}</div>` : ''}</div>`;
@@ -25,7 +26,7 @@ function kamas() {
     m.quests[0] && card('Une fois', 'ui/quest', 'Quêtes qui paient', `« ${esc(db.Q[m.quests[0].id].n)} » rapporte ${nf(m.quests[0].ka)} kamas à ton niveau, et compte pour ton total de quêtes.`, `<button class="btn s" data-q="${m.quests[0].id}">Voir la quête</button>`),
     card('Régulier', 'ui/auctionHouseRunes', 'Briser en runes', 'Un équipement brisé au concasseur d’un atelier de forgemagie donne des runes à vendre. Le rendement baisse quand tout le serveur brise le même objet : teste avec un seul avant d’en faire dix.'),
   ].filter(Boolean);
-  return `<section class="pan">${band('Mon mois d’abonnement')}<div class="sub"><div class="grow"><p class="mut">${s.left ? `Il te manque <b class="ka">${nk(s.left)} kamas</b>${s.perDay !== null ? (s.days ? `, soit ${nk(s.perDay)} par jour pendant ${pl(s.days, 'jour')}` : ' et ton abonnement se termine aujourd’hui') : ''}.` : 'Tu as de quoi payer ton prochain mois.'}</p><b class="bign ka">${nk(s.have)}<i> / ${nk(s.price)}</i></b>${gauge(s.pct, 'k')}
+  return `<section class="pan">${band('Mon mois d’abonnement')}<div class="sub"><div class="grow"><p class="mut" id="ksum">${ksum(s)}</p><b class="bign ka">${nk(s.have)}<i> / ${nk(s.price)}</i></b>${gauge(s.pct, 'k')}
       <p class="sm mut" style="margin-top:8px">${up || dn ? `Vu dans ton chat ces 7 jours : ${nk(up)} gagnés, ${nk(dn)} dépensés. Le total suit tout seul.` : 'Quand le suivi est actif, les gains annoncés dans le chat s’ajoutent tout seuls.'}</p>${s.left ? '' : '<button class="btn pri" data-act="renew" style="margin-top:10px">C’est payé</button>'}</div>
     <div class="flds">${fld('Mes kamas', 'have', k.have, '', '0')}<label class="f"><span class="sm mut">Fin de mon abonnement</span><input type="date" data-k="end" value="${esc(k.end || '')}"></label>${fld('Prix d’un mois', 'og', k.og || 5200, 'ogrines')}${fld('Cours d’une ogrine', 'rate', k.rate || 1313, 'kamas')}</div></div>
     <p class="sm mut" style="margin-top:12px">Tes kamas s’échangent contre des ogrines à la Bourse aux kamas, et les ogrines paient l’abonnement. Prix du mois et cours sont des repères de fin 2026 : corrige-les avec la bourse. Ankama ouvre la bourse aux comptes qui ont déjà fait un achat en argent réel, et ces ogrines expirent au bout de 90 jours.</p></section>
@@ -56,7 +57,8 @@ const num = t => Math.max(0, parseFloat(String(t).replace(/[^\d,.]/g, '').replac
 function kamasChange(t, p) {
   const k = K(p), d = t.dataset; if (d.price) { k.price = k.price || {}; const v = num(t.value); if (v) k.price[d.price] = v; else delete k.price[d.price]; return true; }
   if (d.jl) { p.jl = p.jl || {}; p.jl[d.jl] = Math.max(1, Math.min(200, +t.value || 1)); ui.jobs = ui.jobs || CRAFT.includes(+d.jl); return true; }
-  if (d.k === 'end') { k.end = /^\d{4}-\d\d-\d\d$/.test(t.value) ? t.value : ''; return true; } if (d.k === 'tax') { k.tax = Math.max(0, Math.min(50, +t.value || 0)); return true; } if (d.k) { k[d.k] = Math.round(num(t.value)); return true; } return false;
+  // Le navigateur annonce un changement à chaque chiffre de l'année (2 → an 0002) : on note sans redessiner le champ.
+  if (d.k === 'end') { if (!t.value || +t.value.slice(0, 4) >= 2020 && +t.value.slice(0, 4) < 2100) k.end = t.value; $('#ksum').innerHTML = ksum(E.subscription(p)); save(); return 'keep'; } if (d.k === 'tax') { k.tax = Math.max(0, Math.min(50, +t.value || 0)); return true; } if (d.k) { k[d.k] = Math.round(num(t.value)); return true; } return false;
 }
 function renew() { const p = me(), k = K(p), s = E.subscription(p); k.have = Math.max(0, (k.have || 0) - s.price); const d = k.end && new Date(k.end + 'T12:00:00') > new Date() ? new Date(k.end + 'T12:00:00') : new Date(); d.setMonth(d.getMonth() + 1); k.end = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 

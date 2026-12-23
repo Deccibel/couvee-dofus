@@ -415,8 +415,11 @@ document.addEventListener('click', e => {
   if (d.edit) return editProfile(S.profiles.find(x => x.id === d.edit));
   if (d.del) { const x = S.profiles.find(y => y.id === d.del); S.profiles = S.profiles.filter(y => y !== x); if (S.current === x.id) S.current = S.profiles[0].id; save(); refresh(); render(); toast(`${x.name || 'Personnage'} supprimé.`, 'Annuler', () => { S.profiles.push(x); save(); render(); }); }
 });
+// Redessine après le passage au champ suivant, ou après la fin du clic, pour ne perdre ni l'un ni l'autre.
+let ptr = false, late = false; const renderSoon = () => { late = true; setTimeout(flush); }; const flush = () => { if (ptr || !late) return; late = false; const d = (document.activeElement || {}).dataset || {}, k = ['price', 'k', 'jl'].find(x => d[x]); render(); const f = k && $(`input[data-${k}="${d[k]}"]`); if (f) { f.focus(); if (f.type === 'text') f.select(); } };
+document.addEventListener('pointerdown', () => { ptr = true; }, true); for (const n of ['pointerup', 'pointercancel']) document.addEventListener(n, () => { ptr = false; if (late) setTimeout(flush); }, true);
 document.addEventListener('change', e => {
-  const t = e.target, p = db && me(); if (!p) return;
+  let kc; const t = e.target, p = db && me(); if (!p) return;
   if (t.id === 'who') { if (t.value === '+') { t.value = p.id; return editProfile(null); } S.current = t.value; dofusId = null; closeSheet(); }
   else if (t.id === 'level') setLevel(+t.value);
   else if (t.id === 'cat') { ui.cat = t.value; ui.more = 0; }
@@ -425,7 +428,7 @@ document.addEventListener('change', e => {
   else if (t.id === 'follow') p.follow = +t.value;
   else if (t.id === 'auto') { S.settings.auto = t.checked; api.save(S); idle(); }
   else if (t.id === 'zone') { S.settings.zone = t.checked ? 'all' : 'chat'; }
-  else if (kamasChange(t, p)) { /* noté */ }
+  else if ((kc = kamasChange(t, p))) { if (kc !== 'keep') { save(); refresh(); renderSoon(); } return; }
   else if (t.dataset.bag) { const n = Math.max(0, +t.value | 0); if (n) p.bag[t.dataset.bag] = n; else delete p.bag[t.dataset.bag]; }
   else return;
   save(); refresh(); render();

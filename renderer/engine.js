@@ -356,7 +356,7 @@
     }
     function subscription(st, now = Date.now()) { // ce qu'il manque pour un mois
       const k = st.k || {}, price = Math.round((k.og || 5200) * (k.rate || 1313)), have = k.have || 0, left = Math.max(0, price - have); const end = k.end ? new Date(k.end + 'T00:00:00').getTime() : 0, days = end ? Math.max(0, Math.ceil((end - now) / 86400000)) : null;
-      return { price, have, left, pct: price ? Math.min(1, have / price) : 0, days, perDay: days === null ? null : Math.ceil(left / Math.max(1, days)) };
+      return { price, have, left, past: !!end && end + 86400000 <= now, pct: price ? Math.min(1, have / price) : 0, days, perDay: days === null ? null : Math.ceil(left / Math.max(1, days)) };
     }
 
     // Cocher une quête coche aussi tout ce qui était obligatoire avant.
