@@ -272,6 +272,7 @@
         let score = eff * 10 + Math.min(pct, 1.5) * 6 + Math.min(6, (unlocks.get(id) || 0) * 0.8) + (d.length ? 8 + Math.min(6, d.length) : 0);
         if (s === 'active') score += 7;
         if (q.dj) score -= 1.5;
+        if (!d.length && opts.use && opts.use.has(id)) score += 3; // sert à un Dofus, même s'il n'est pas encore visé
         if (q.gp) score -= 2;
         if (seasonal(id)) score -= 5;
         score -= Math.max(0, q.l - st.level) * 1.2;
@@ -292,6 +293,72 @@
     function dungeonsFor(st) {
       return Object.values(db.D).filter(d => d.n && d.b.length && d.l >= st.level - 12 && d.l <= st.level + 6).sort((a, b) => Math.abs(a.l - st.level) - Math.abs(b.l - st.level) || b.l - a.l);
     }
+    // --- objectif : tous les Dofus et un maximum de quêtes ------------------------
+    const countable = Object.values(Q).filter(q => !HIDDEN_CATS.has(q.c) && !q.ev && !SEASON_CATS.has(q.c) && !(q.rep && q.rep !== -1) && q.s.length);
+    function goal(st, now = Date.now()) {
+      const all = db.P.filter(P => P.st.length || P.pre.length).map(P => plan(st, P.id)); const main = all.filter(x => !x.P.ev);
+      const use = new Map(); for (const x of all) for (const q of x.quests) { if (!use.has(q)) use.set(q, []); use.get(q).push(x.P.id); }
+      const left = x => x.total - x.done; for (const x of all) x.lv = x.quests.length > 1 ? Math.max(...x.quests.map(q => Q[q].l)) : x.P.L; // sans vraie suite de quêtes, le jeu indique seulement une fourchette
+      const road = main.filter(x => !x.owned && x.total).sort((a, b) => Math.max(a.lv, st.level) - Math.max(b.lv, st.level) || left(a) - left(b) || a.lv - b.lv);
+      const path = new Set(main.flatMap(x => x.quests)); const pathDone = [...path].filter(q => isDone(st, q)).length;
+      const reach = [...path].filter(q => Math.max(Q[q].l, minLevel(q)) <= st.level && !questImpossible(st, q)); const reachDone = reach.filter(q => isDone(st, q)).length;
+      const can = countable.filter(q => !questImpossible(st, q.id)); const cats = new Map();
+      for (const q of can) { const c = cats.get(q.c) || { c: q.c, t: 0, n: 0, open: 0 }; c.t++; if (isDone(st, q.id)) c.n++; else if (Math.max(q.l, minLevel(q.id)) <= st.level) c.open++; cats.set(q.c, c); }
+      const D = 86400000, log = (st.log || []).filter(e => Q[e[1]]), last = log.slice(-10), useful = last.filter(e => use.has(e[1])).length;
+      const day = new Date(now); day.setHours(0, 0, 0, 0); const mon = day.getTime() - ((day.getDay() + 6) % 7) * D;
+      const weeks = Array.from({ length: 8 }, (_, i) => ({ t: mon - (7 - i) * 7 * D, d: 0, o: 0 })); for (const e of log) { const w = weeks.findLast(x => e[0] >= x.t); if (w) use.has(e[1]) ? w.d++ : w.o++; }
+      const recent = log.filter(e => e[0] > now - 28 * D), span = log.length ? Math.min(28, Math.max(1, (now - log[0][0]) / D)) : 0; const pace = span >= 3 && recent.length >= 5 ? recent.filter(e => use.has(e[1])).length / span * 7 : 0; // quêtes Dofus par semaine
+      const todo = reach.length - reachDone; let mood = 'start';
+      if (last.length >= 3) mood = useful / last.length >= .5 || !todo ? 'good' : useful / last.length >= .2 ? 'mid' : 'off';
+      return { all, main, use, road, own: main.filter(x => x.owned).length, path: path.size, pathDone, reach: reach.length, reachDone, todo, quests: can.length, questsDone: can.filter(q => isDone(st, q.id)).length, cats: [...cats.values()].sort((a, b) => (b.open > 0) - (a.open > 0) || b.n / b.t - a.n / a.t || a.t - b.t), last: last.length, useful, weeks, pace, mood };
+    }
+
+    // --- kamas --------------------------------------------------------------------
+    const GATHER = [28, 26, 2, 24, 36];
+    let wanted = null; // objet → quêtes qui le réclament : autant de joueurs qui en cherchent
+    function demand(i) {
+      if (!wanted) { wanted = new Map(); for (const q of countable) for (const x of q.s) for (const o of x.o) if (o.it && o.t !== 17 && db.I[o.it] && !db.I[o.it].qi) { if (!wanted.has(o.it)) wanted.set(o.it, new Set()); wanted.get(o.it).add(q.id); } }
+      const w = wanted.get(i); return w ? w.size : 0;
+    }
+    const jobLv = (st, j) => Math.min(st.sub === false ? 60 : 200, (st.jl && st.jl[j]) || 1);
+    const zoneOk = (st, z) => db.S[z] && (st.sub !== false || db.S[z].f);
+    const jobId = n => +Object.keys(db.jobs).find(k => db.jobs[k] === n) || 0;
+    let droppers = null;
+    // Comment obtenir un objet avec ce niveau : récolte, butin ou fabrication
+    function source(st, i, depth = 0) {
+      for (const j of GATHER) { const h = (db.H[j] || []).find(x => x.i === i); if (h) return { k: 'h', j, l: h.l, ok: jobLv(st, j) >= h.l, z: h.z.find(z => zoneOk(st, z[0])) }; }
+      if (!droppers) { droppers = new Map(); for (const z in db.F) for (const m of db.F[z]) for (const d of m[3]) { if (!droppers.has(d[0])) droppers.set(d[0], []); droppers.get(d[0]).push({ z: +z, m: m[0], l: m[1], L: m[2], p: d[1] }); } }
+      const d = (droppers.get(i) || []).filter(x => zoneOk(st, x.z)).sort((a, b) => (a.L > st.level + 3) - (b.L > st.level + 3) || b.p - a.p || a.l - b.l)[0]; if (d) return { k: 'd', ...d, ok: d.L <= st.level + 3 };
+      const r = db.R[i]; if (r) { const j = jobId(r.j); return { k: 'c', j, l: r.l, ok: jobLv(st, j) >= r.l && (depth > 2 || r.g.every(g => source(st, g[0], depth + 1).ok)) }; }
+      return { k: '', ok: false };
+    }
+    function almanaxOf(d) { const k = `${d.getDate()}/${d.getMonth() + 1}`; return db.X[k + '/' + d.getFullYear()] || db.X[k] || null; }
+    function money(st, opts = {}) {
+      const now = opts.now || new Date(), price = i => (st.k && st.k.price && st.k.price[i]) || 0;
+      const almanax = []; for (let n = 1; n <= 21; n++) { const d = new Date(now); d.setDate(d.getDate() + n); const a = almanaxOf(d); if (a && a.it && db.I[a.it]) almanax.push({ d, it: a.it, q: a.q, src: source(st, a.it) }); }
+      const harvest = GATHER.map(j => { const lv = jobLv(st, j), l = (db.H[j] || []).filter(x => x.l <= lv); if (!l.length) return null;
+        const best = l.slice(-3).reverse().map(x => ({ ...x, z: x.z.filter(z => zoneOk(st, z[0])) })).filter(x => x.z.length).sort((a, b) => price(b.i) - price(a.i) || b.l - a.l); if (!best.length) return null;
+        const w = new Map(); for (const x of best) for (const z of x.z) w.set(z[0], (w.get(z[0]) || 0) + z[1] * (price(x.i) || 1)); const zone = [...w].sort((a, b) => b[1] - a[1])[0][0];
+        const next = (db.H[j] || []).find(x => x.l > lv); return { j, lv, zone, list: l.filter(x => x.z.some(z => z[0] === zone)).map(x => ({ i: x.i, l: x.l, n: x.z.find(z => z[0] === zone)[1] })).sort((a, b) => b.l - a.l), next }; }).filter(Boolean);
+      const zones = Object.keys(db.F).map(Number).filter(z => zoneOk(st, z)).map(z => {
+        const ms = db.F[z], lo = Math.min(...ms.map(m => m[1])), hi = Math.max(...ms.map(m => m[2])), av = ms.reduce((t, m) => t + (m[1] + m[2]) / 2, 0) / ms.length; if (av > st.level + 2 || av < st.level - 8 - st.level / 8) return null;
+        const it = new Map(); for (const m of ms) for (const [i, p] of m[3]) { const e = it.get(i) || { i, p: 0, n: 0 }; e.p = Math.max(e.p, p); e.n++; it.set(i, e); }
+        const l = [...it.values()].map(e => ({ ...e, v: e.p / 100 * (price(e.i) || Math.min(40, db.I[e.i].u || 0) + 6 * Math.min(4, demand(e.i))) * e.n / ms.length })).sort((a, b) => b.v - a.v); const priced = l.filter(e => price(e.i)).length;
+        return { z, lo, hi, list: l.slice(0, 5), mons: ms.map(m => m[0]), v: l.reduce((t, e) => t + e.v, 0) * Math.max(.05, 1 - Math.abs(st.level - av) / (20 + st.level / 5)), priced }; }).filter(Boolean).sort((a, b) => (b.priced > 0) - (a.priced > 0) || b.v - a.v).slice(0, 4);
+      const crafts = Object.keys(db.R).map(Number).map(i => { const r = db.R[i], j = jobId(r.j); if (!db.I[i] || db.I[i].qi || jobLv(st, j) < r.l) return null; const d = demand(i), a = almanax.filter(x => x.it === i).length; if (!d && !a && !price(i)) return null; const c = cost(st, i); const ok = r.g.filter(g => source(st, g[0]).ok).length; return { i, j, d, a, ok, n: r.g.length, m: c.full && price(i) ? c.margin : null, s: d + a * 6 + ok / r.g.length * 4 }; }).filter(Boolean).sort((a, b) => (b.m !== null) - (a.m !== null) || (b.m || 0) - (a.m || 0) || b.s - a.s).slice(0, 12);
+      const quests = suggest(st, []).filter(x => x.ka > 0).sort((a, b) => b.ka / b.du - a.ka / a.du || b.ka - a.ka).slice(0, 6);
+      return { almanax, harvest, zones, crafts, quests };
+    }
+    // Coût et marge d'une fabrication avec les prix notés par le joueur
+    function cost(st, i) {
+      const r = db.R[i], P = (st.k && st.k.price) || {}, tax = st.k && st.k.tax !== undefined ? st.k.tax : 2; if (!r) return { full: false, cost: 0, miss: 0, margin: 0 };
+      let c = 0, miss = 0; for (const [g, q] of r.g) P[g] ? c += P[g] * q : miss++; const sell = P[i] || 0; return { full: !miss, cost: c, miss, sell, net: sell * (1 - tax / 100), margin: sell * (1 - tax / 100) - c };
+    }
+    function subscription(st, now = Date.now()) { // ce qu'il manque pour un mois
+      const k = st.k || {}, price = Math.round((k.og || 5200) * (k.rate || 1313)), have = k.have || 0, left = Math.max(0, price - have); const end = k.end ? new Date(k.end + 'T00:00:00').getTime() : 0, days = end ? Math.max(0, Math.ceil((end - now) / 86400000)) : null;
+      return { price, have, left, pct: price ? Math.min(1, have / price) : 0, days, perDay: days === null ? null : Math.ceil(left / Math.max(1, days)) };
+    }
+
     // Cocher une quête coche aussi tout ce qui était obligatoire avant.
     function closure(st, id) {
       const out = new Set(), stack = [+id];
@@ -299,7 +366,7 @@
       return [...out];
     }
 
-    return { parse, evalNode, status, questDeps, minLevel, notes, questReward, duration, achQuests, isLong, seasonal, achState, plan, shopping, suggest, route, dungeonsFor, closure, levelSpan, levelFor, listed, alignLevel, questImpossible, objQuest };
+    return { parse, evalNode, status, questDeps, minLevel, notes, questReward, duration, achQuests, isLong, seasonal, achState, plan, shopping, suggest, route, dungeonsFor, closure, goal, money, cost, subscription, source, demand, jobLv, GATHER, levelSpan, levelFor, listed, alignLevel, questImpossible, objQuest };
   }
 
   // --- rapprochement des textes lus à l'écran avec les noms de quêtes --------------
@@ -336,7 +403,12 @@
       });
       return out;
     };
-    return { find, chat };
+    // Kamas gagnés ou dépensés annoncés dans le chat : « [12:02] Vous avez gagné 1 250 kamas. »
+    const kamas = lines => lines.map(l => {
+      const m = /(gagn\S{1,2}|perdu|montant total)\s*:?\s*([\dOoIl|][\dOoIl| .,\u00a0\u202f]*?)\s*kamas?\b/i.exec(l); if (!m) return null; const v = parseInt(m[2].replace(/[oO]/g, '0').replace(/[Il|]/g, '1').replace(/\D/g, ''), 10); if (!v || v > 5e8) return null;
+      const h = /^\W{0,2}(\d{1,2})[:.](\d{2})/.exec(l); return { v: /perdu/i.test(m[1]) ? -v : v, t: h ? +h[1] * 60 + +h[2] : -1 };
+    }).filter(Boolean);
+    return { find, chat, kamas };
   }
   // Titre de la fenêtre du jeu : « Nom - Classe - 3.8.4.9 - Release »
   function who(db, title) {

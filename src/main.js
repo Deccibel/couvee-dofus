@@ -138,7 +138,7 @@ ipcMain.handle('images', (_, k) => readImages(Array.isArray(k) ? k : []));
 ipcMain.handle('fonts', () => fonts());
 ipcMain.on('copy', (_, t) => { if (!TEST) clipboard.writeText(String(t).slice(0, 200)); });
 ipcMain.handle('compact', (_, on) => setCompact(!!on));
-ipcMain.on('scan-mode', (_, m) => setMode(['title', 'chat', 'import'].includes(m) ? m : 'off'));
+ipcMain.on('scan-mode', (_, m) => setMode(process.env.COUVEE_TEST === 'isole' ? 'off' : ['title', 'chat', 'import'].includes(m) ? m : 'off'));
 ipcMain.handle('window-info', () => ask('info').then(r => { if (mode === 'off') stopHelper(); return r; }));
 ipcMain.handle('pick-game', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Dossier de Dofus (celui qui contient Dofus.exe)', properties: ['openDirectory'] });

@@ -2,7 +2,7 @@
 // Analyse complète sur de fausses fenêtres de jeu, lues par le vrai lecteur d'écran : electron scripts/scan-test.js
 require('./_quiet');
 const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
-process.env.COUVEE_TEST = '1'; process.env.COUVEE_USERDATA = fs.mkdtempSync(path.join(os.tmpdir(), 'couvee-'));
+process.env.COUVEE_TEST = 'isole'; process.env.COUVEE_USERDATA = fs.mkdtempSync(path.join(os.tmpdir(), 'couvee-'));
 const m = require('../src/main'); const { app, BrowserWindow } = require('electron'); const out = path.join(__dirname, '..', 'shots'); fs.mkdirSync(out, { recursive: true });
 const wait = ms => new Promise(r => setTimeout(r, ms)); let bad = 0; const check = (n, ok, d = '') => { console.log(ok ? 'ok ' : 'KO ', n, d); if (!ok) bad++; };
 app.whenReady().then(async () => {

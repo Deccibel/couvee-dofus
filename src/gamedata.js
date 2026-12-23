@@ -3,8 +3,9 @@
 const fs = require('fs');
 const path = require('path');
 const { loadTable, loadI18n } = require('./unity');
+const places = require('./places');
 
-const FORMAT = 12; // à augmenter quand la forme du cache change
+const FORMAT = 14; // à augmenter quand la forme du cache change
 const SA = ['Dofus_Data', 'StreamingAssets'];
 
 function gameVersion(dir) {
@@ -45,11 +46,7 @@ function build(dir) {
     .replace(/\{\{?npc,(\d+)[^{}]*\}?\}/gi, (_, i) => nname(+i))
     .replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/\[\[|\]\]/g, '').replace(/[ \t]+/g, ' ').trim();
 
-  // Monde affiché : une salle intérieure est montrée sur la carte de sa sous-zone.
-  const worlds = byId('worldmaps'); const tally = {};
-  for (const m of maps.values()) if (worlds.has(m.worldMap)) { const t = tally[m.subAreaId] = tally[m.subAreaId] || {}; t[m.worldMap] = (t[m.worldMap] || 0) + 1; }
-  const inside = (w, x, y) => { const k = worlds.get(w); if (!k) return false; const X = k.origineX + x * k.mapWidth, Y = k.origineY + y * k.mapHeight; return X >= 0 && Y >= 0 && X < k.totalWidth && Y < k.totalHeight; };
-  const worldOf = (m, x, y) => { if (inside(m.worldMap, x, y)) return m.worldMap; const t = tally[m.subAreaId]; const best = t && Object.keys(t).sort((a, b) => t[b] - t[a]).map(Number).find(w => inside(w, x, y)); return best || (inside(1, x, y) ? 1 : 0); };
+  const worlds = byId('worldmaps');
 
   // Illustrations du jeu : décors de zones et de donjons
   const zoneImg = {}, djName = {}, djMap = {};
@@ -59,37 +56,26 @@ function build(dir) {
   const areaImg = {}; for (const s of subs.values()) { const i = zoneImg[tr(s.nameId)]; if (i && !areaImg[s.areaId]) areaImg[s.areaId] = i; }
   const Z = {}; for (const s of subs.values()) { const n = tr(s.nameId), i = zoneImg[n] || areaImg[s.areaId]; if (n && i && (!Z[n] || zoneImg[n])) Z[n] = i; }
 
-  // Zaaps et positions
-  const zaaps = list('waypoints').filter(w => maps.has(w.mapId)).map(w => {
-    const m = maps.get(w.mapId); const s = subs.get(m.subAreaId);
-    const a = s && areas.get(s.areaId);
-    return { x: m.posX, y: m.posY, w: m.worldMap, sa: a ? a.superAreaId : -1, z: s ? tr(s.nameId) : '' };
-  });
-  const NONE = -2147483648;
+  // Zaaps et positions (voir places.js)
+  const L = places.create({ maps, subs, areas, worlds, tr, edges: places.loadGraph(path.join(dir, ...SA)), zaapIds: list('waypoints').map(w => w.mapId), dungeons: [...dungeons.values()] });
+  const zaaps = L.zaaps.map(m => ({ x: m.posX, y: m.posY, w: m.worldMap, z: L.zoneOf(m) }));
   // « Découvrir la carte : X » sans position : on la retrouve quand un seul endroit porte ce nom.
   const mapNamed = new Map(); for (const m of maps.values()) { const n = m.nameId && tr(m.nameId); if (n) { const k = mapNamed.get(n), o = k && maps.get(k); mapNamed.set(n, k === undefined || (o && o.posX === m.posX && o.posY === m.posY) ? k || m.id : null); } }
-  const place = (mapId, coords) => {
-    const m = maps.get(mapId);
-    let x, y, w = m ? m.worldMap : 1;
-    if (coords && coords.x !== NONE) { x = coords.x; y = coords.y; } else if (m) { x = m.posX; y = m.posY; } else return undefined;
-    if (x === 0 && y === 0 && !(m && m.worldMap === 1)) return undefined; // salles sans vraie position
-    const s = m && subs.get(m.subAreaId); const a = s && areas.get(s.areaId);
-    const p = { x, y }; const wd = m ? worldOf(m, x, y) : inside(1, x, y) ? 1 : 0; if (wd) p.w = wd;
-    if (s) { p.z = tr(s.nameId); if (a) p.a = tr(a.nameId); }
-    if (m && zaaps.length) {
-      let best = null, bd = 1e9;
-      for (const q of zaaps) if (q.w === w || (a && q.sa === a.superAreaId)) { const d = Math.abs(q.x - x) + Math.abs(q.y - y); if (d < bd) { bd = d; best = q; } }
-      if (best && bd <= 30) p.zp = [best.z, best.x, best.y, best.w];
-    }
-    return p;
-  };
+  let ctx = []; // cartes sûres de la quête en cours de lecture
+  const place = (mapId, coords) => L.place(mapId, coords, ctx);
+
+  // Personnages dont une étape ne dit pas la position : on reprend celle connue ailleurs dans le jeu.
+  const NPCT = new Set([1, 2, 3, 9, 12]), npcMap = new Map(); const seenAt = (n, i) => { if (!n || !i || !maps.has(i)) return; const t = npcMap.get(n) || {}; t[i] = (t[i] || 0) + 1; npcMap.set(n, t); };
+  for (const q of quests.values()) for (const s of q.startPosition || []) seenAt(s.npcId, s.mapId);
+  for (const o of objs.values()) if (NPCT.has(o.typeId)) seenAt(o.parameters.parameter0, o.mapId);
+  const npcAt = n => { const t = npcMap.get(n); if (!t) return undefined; const k = Object.keys(t).map(Number); return new Set(k.map(i => (L.door(i) || {}).id)).size === 1 ? k[0] : undefined; }; // un seul endroit possible
 
   const usedItems = new Set(), usedMon = new Set();
   const num = o => o.parameters;
   const objective = id => {
     const o = objs.get(id); if (!o) return null;
     const p = num(o), r = { id, t: o.typeId };
-    let pl = place(o.mapId, o.coords); if (!pl && o.typeId === 4) pl = place(mapNamed.get(tr(p.parameter0))); if (pl) r.p = pl;
+    let pl = place(o.mapId, o.coords); if (!pl && o.typeId === 4) pl = place(mapNamed.get(tr(p.parameter0))); if (!pl && NPCT.has(o.typeId)) pl = place(npcAt(p.parameter0)); if (pl) r.p = pl;
     const item = (i, q) => { r.it = i; r.q = q || 1; usedItems.add(i); };
     const mon = (i, q) => { r.mo = i; r.q = q || 1; usedMon.add(i); };
     switch (o.typeId) {
@@ -113,15 +99,16 @@ function build(dir) {
   const Q = {};
   for (const q of quests.values()) {
     const name = tr(q.nameId); if (!name) continue;
+    ctx = [...(q.startPosition || []).map(s => s.mapId), ...q.stepIds.flatMap(i => steps.has(i) ? steps.get(i).objectiveIds : []).map(i => objs.has(i) ? objs.get(i).mapId : 0)].filter(Boolean).map(i => L.door(i)).filter(Boolean);
     const st = q.stepIds.map(i => steps.get(i)).filter(Boolean).map(s => ({
       n: tr(s.nameId), d: clean(tr(s.descriptionId)), l: s.optimalLevel, du: s.duration,
-      o: s.objectiveIds.map(objective).filter(Boolean),
+      o: s.objectiveIds.map(objective).filter(Boolean).map(o => { if (q.categoryId === 24 && o.p) o.p = o.p.i ? { i: o.p.i } : o.p; return o; }), // décor de tutoriel : on n'y retourne pas
       r: s.rewardsIds.map(i => rewards.get(i)).filter(Boolean).map(r => {
         const it = r.itemsReward.map(v => v.values).filter(v => v && v.length); it.forEach(v => usedItems.add(v[0]));
         return [r.levelMin, r.levelMax, +r.experienceRatio.toFixed(4), +r.kamasRatio.toFixed(4), it, r.kamasScaleWithPlayerLevel ? 1 : 0];
       }),
     }));
-    const sp = (q.startPosition || []).map(s => ({ npc: nname(s.npcId), p: place(s.mapId) })).filter(s => s.p || s.npc);
+    const sp = (q.startPosition || []).map(s => ({ npc: nname(s.npcId), p: q.categoryId === 24 ? undefined : place(s.mapId) })).filter(s => s.p || s.npc);
     const e = { id: q.id, n: name, c: q.categoryId, l: q.levelMin, L: q.levelMax, k: q.startCriterion, s: st };
     if (q.repeatType !== 0 && q.repeatType !== undefined) e.rep = q.repeatType;
     if (q.isEvent) e.ev = 1;
@@ -148,6 +135,7 @@ function build(dir) {
   const D = {};
   const bossOf = {};
   for (const d of dungeons.values()) {
+    if (/^Expédition/.test(tr(d.nameId))) continue; // variantes du mode Expéditions, sans entrée dans le monde
     d.bosses.forEach(b => { usedMon.add(b); (bossOf[b] = bossOf[b] || []).push(d.id); });
     d.requiredObjects.forEach(o => usedItems.add(o.id));
     D[d.id] = { id: d.id, n: tr(d.nameId), l: d.optimalPlayerLevel, m: d.minLevel, im: djMap[d.entranceMapId] || djName[tr(d.nameId)] || 0, b: d.bosses, p: place(d.entranceMapId), key: d.requiredObjects.map(o => [o.id, o.quantity]) };
@@ -175,7 +163,23 @@ function build(dir) {
     for (const dt of a.dates) { const [dd, mm, yy] = dt.split('/'); X[`${+dd}/${+mm}${yy && yy !== '*' ? '/' + yy : ''}`] = e; }
   }
 
-  // Recettes des objets demandés (un niveau suffit pour préparer)
+  // Kamas : métiers de récolte, zones de butin et toutes les recettes
+  const zoneIds = new Map(), S = {}; const zoneRef = i => { if (!zoneIds.has(i)) { const s = subs.get(i), n = s && tr(s.nameId), q = s && n && !/^(Tutoriel guidé|Test conventionné|Prison)/.test(n) ? L.zonePlace(i) : null; zoneIds.set(i, !!q); if (q) S[i] = { n, p: q, l: s.level, f: s.basicAccountAllowed ? 1 : 0 }; } return zoneIds.get(i); };
+  const H = {};
+  for (const k of list('skills')) {
+    const g = items.get(k.gatheredRessourceItem); if (!g || k.parentJobId < 2 || !tr(g.nameId)) continue; const l = H[k.parentJobId] = H[k.parentJobId] || []; if (l.some(x => x.i === g.id)) continue;
+    const z = (g.resourcesBySubarea || []).map(v => v.values).filter(v => v && v[1] > 1 && zoneRef(v[0])).sort((a, b) => b[1] - a[1]).slice(0, 12); if (!z.length) continue; usedItems.add(g.id); l.push({ i: g.id, l: k.levelMin, z });
+  }
+  for (const j in H) H[j].sort((a, b) => a.l - b.l);
+  const F = {}, rare = new Set(list('monsterminibosses').map(m => m.id));
+  for (const s of subs.values()) {
+    if (s.dungeonId > 0) continue; const ms = []; for (const i of s.monsters || []) { const m = monsters.get(i); if (!m || bossOf[i] || rare.has(i)) continue; const lv = (m.grades || []).map(g => g.level).filter(Boolean); if (!lv.length) continue;
+      const d = (m.drops || []).filter(x => !x.hasCriterions && items.has(x.objectId) && items.get(x.objectId).recipeIds.length).map(x => [x.objectId, +((x.minDropPercentage + x.maxDropPercentage) / 2).toFixed(1)]); if (!d.length) continue; ms.push([i, Math.min(...lv), Math.max(...lv), d]); }
+    if (!ms.length || !zoneRef(s.id)) continue; F[s.id] = ms; for (const m of ms) { usedMon.add(m[0]); m[3].forEach(x => usedItems.add(x[0])); }
+  }
+  for (const [i] of recipes) if (items.has(i)) usedItems.add(i);
+
+  // Recettes : un niveau suffit pour préparer
   const R = {};
   for (const i of [...usedItems]) {
     const r = recipes.get(i); if (!r) continue;
@@ -186,7 +190,7 @@ function build(dir) {
   for (const i of usedItems) {
     const it = items.get(i); if (!it) continue;
     const ty = itemTypes.get(it.typeId);
-    I[i] = { n: tr(it.nameId), g: it.iconId, l: it.level, ty: ty ? tr(ty.nameId) : '' };
+    I[i] = { n: tr(it.nameId), g: it.iconId, l: it.level, ty: ty ? tr(ty.nameId) : '' }; if (it.recipeIds.length) I[i].u = it.recipeIds.length;
     if (ty && (ty.categoryId === 3 || ty.superTypeId === 14)) I[i].qi = 1;
     const dm = it.dropMonsterIds || [];
     if (dm.length) I[i].dr = dm.slice(0, 3).map(mname);
@@ -208,9 +212,9 @@ function build(dir) {
   const xp = []; keys.forEach((k, i) => { if (k <= 200) xp[k] = xpt.deref(vals[i]).experiencePoints; });
 
   const W = {}; for (const k of worlds.values()) W[k.id] = { n: tr(k.nameId), ox: k.origineX, oy: k.origineY, mw: +k.mapWidth.toFixed(3), mh: +k.mapHeight.toFixed(3), W: k.totalWidth, H: k.totalHeight, z: k.zoom.map(z => +z.toFixed(2)).sort((a, b) => a - b) };
-  const T = zaaps.filter(z => inside(z.w, z.x, z.y)).map(z => [z.x, z.y, z.w, z.z]);
+  const T = zaaps.map(z => [z.x, z.y, z.w, z.z]);
   return {
-    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, W, T, Z, xp,
+    format: FORMAT, version: gameVersion(dir), Q, A, D, P, X, R, I, M, W, T, Z, H, S, F, xp,
     cats: [...cats.values()].sort((a, b) => a.order - b.order).map(c => ({ id: c.id, n: tr(c.nameId) })),
     breeds: list('breeds').map(b => ({ id: b.id, n: tr(b.shortNameId) })).filter(b => b.n).sort((a, b) => a.n.localeCompare(b.n, 'fr')),
     jobs: Object.fromEntries([...jobs.values()].map(j => [j.id, tr(j.nameId)])),

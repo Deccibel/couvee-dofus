@@ -4,7 +4,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nf = n => Math.round(n).toLocaleString('fr-FR');
 const pl = (n, s, p) => `${nf(n)} ${n > 1 ? (p || s + 's') : s}`;
-let db, E, S, M, plans = [], view = 'now', mini = false, sheetId = null, dofusId = null;
+let db, E, S, M, G, plans = [], view = 'now', mini = false, sheetId = null, dofusId = null;
 let ui = { sort: 'mix', cat: '', q: '', show: 'open', horizon: 0, more: 0, layer: 'q', cell: '', world: 0, item: 0, way: 'map' };
 let watch = { state: 'off', title: '' }, seen = new Set(), updateInfo = null, scan = null;
 const maps = {}, mapW = {};
@@ -21,7 +21,8 @@ function defaultAims(p) { // les prochains Dofus à portée de niveau
 }
 function refresh() {
   const p = me(); if (!p) return;
-  plans = p.aims.filter(i => !p.dofus[i]).map(i => E.plan(p, i));
+  G = E.goal(p); if (p.goal !== 'free') { if (!p.mine) p.mine = p.aims.slice(); p.aims = G.road.slice(0, 3).map(x => x.P.id); }
+  plans = p.aims.filter(i => !p.dofus[i]).map(i => G.all.find(x => x.P.id === i) || E.plan(p, i));
 }
 
 // --- actions ------------------------------------------------------------------
@@ -36,13 +37,14 @@ function finish(ids, quiet) {
   const gain = ids.length === 1 || quiet === 'one' ? E.questReward(p, main).xp : 0;
   for (const id of ids) for (const q of E.closure(p, id)) { if (!p.done[q]) n++; p.done[q] = 1; delete p.active[q]; db.Q[q].s.forEach(s => s.o.forEach(o => delete p.obj[o.id])); }
   if (gain) { p.xp = Math.max(p.xp || 0, db.xp[p.level]) + gain; p.level = Math.max(p.level, E.levelFor(p.xp)); }
+  if (n && ids.length === 1) { p.log = (p.log || []).filter(e => e[1] !== main); p.log.push([Date.now(), main]); if (p.log.length > 3000) p.log = p.log.slice(-3000); }
   if (p.follow && p.done[p.follow]) { p.follow = null; }
-  save(); refresh(); render();
+  save(); refresh(); render(); const T = (G.use.get(main) || []).map(i => G.all.find(x => x.P.id === i)).filter(x => !x.owned).sort((a, b) => a.lv - b.lv)[0], fwd = n && T ? ` ${T.P.n} : ${T.done}/${T.total}.` : '';
   const undo = () => { const i = S.profiles.findIndex(x => x.id === p.id); S.profiles[i] = JSON.parse(snap); save(); refresh(); render(); };
   const up = p.level > before ? ` Tu dois être niveau ${p.level}.` : '';
-  toast(n > 1 ? `${db.Q[main].n} terminée, avec ${pl(n - 1, 'quête')} obligatoire${n > 2 ? 's' : ''} avant.${up}` : `${db.Q[main].n} terminée.${up}`, 'Annuler', undo);
+  toast(n > 1 ? `${db.Q[main].n} terminée, avec ${pl(n - 1, 'quête')} obligatoire${n > 2 ? 's' : ''} avant.${fwd}${up}` : `${db.Q[main].n} terminée.${fwd}${up}`, 'Annuler', undo);
 }
-function reopen(id) { const p = me(); delete p.done[id]; save(); refresh(); render(); }
+function reopen(id) { const p = me(); delete p.done[id]; p.log = (p.log || []).filter(e => e[1] !== id); save(); refresh(); render(); }
 function follow(id) { const p = me(); p.follow = id; if (!p.done[id]) p.active[id] = 1; save(); refresh(); view = 'now'; closeSheet(); render(); $('main').scrollTop = 0; }
 function tickObj(id, qid) {
   const p = me(); if (p.obj[id]) delete p.obj[id]; else p.obj[id] = 1;
@@ -57,12 +59,15 @@ const im = (k, c = '', t = '') => `<img data-im="${k}" alt="${esc(t)}" class="${
 const mi = (k, c = '') => `<i class="i ${c}" data-im="ico/${k}" data-mask></i>`;
 const it = (g, c = '') => im('it/' + g, c);
 const slot = (g, n, c = '', t = '') => `<span class="slot ${c}" title="${esc(t)}">${it(g)}${n > 1 ? `<em>${nf(n)}</em>` : ''}</span>`;
-const pos = p => p ? `<button class="pos" data-go="${p.x},${p.y}" title="Copier /travel ${p.x},${p.y}${p.zp ? `&#10;Zaap le plus proche : ${esc(p.zp[0])} [${p.zp[1]},${p.zp[2]}]` : ''}">${p.x}, ${p.y}</button>` : '';
-const where = p => p ? `${esc(p.z || '')}${p.zp ? ` <span class="zp">${mi('zaap')}${esc(p.zp[0])}</span>` : ''}` : '';
+const pos = p => p && p.x !== undefined ? `<button class="pos" data-go="${p.x},${p.y}" title="Copier /travel ${p.x},${p.y}${p.zp ? `&#10;Zaap le plus proche : ${esc(p.zp[0])} [${p.zp[1]},${p.zp[2]}]` : ''}">${p.x}, ${p.y}</button>` : '';
+// Une position mène toujours à une vraie carte ; « i » dit ce qu'il y a derrière la porte.
+const inner = p => p && p.i ? `<span class="in">${p.x === undefined ? esc(p.i.n) : p.i.n === p.z ? 'puis entre dans le bâtiment' : `puis entre : ${esc(p.i.n)}${p.i.x !== undefined ? ` [${p.i.x}, ${p.i.y}]` : ''}`}</span>` : '';
+const where = p => p ? [p.x !== undefined ? esc(p.z || '') : '', inner(p), p.zp ? `<span class="zp">${mi('zaap')}${esc(p.zp[0])}${p.zp[4] ? `, à ${pl(p.zp[4], 'map')}` : ''}</span>` : p.x !== undefined ? 'pas de zaap dans ce monde' : ''].filter(Boolean).join(' · ').replace(' · <span class="zp">', ' <span class="zp">') : '';
+const spots = p => !p ? [] : [p.w && p.x !== undefined ? p : null, p.i && p.i.w ? { x: p.i.x, y: p.i.y, w: p.i.w, z: p.i.n } : null].filter(Boolean);
 const DP = id => db.P.find(p => p.id === id);
 const eggs = l => l && l.length ? `<span class="eggs" title="Utile pour : ${esc(l.map(i => DP(i).n).join(', '))}">${l.slice(0, 4).map(i => it(DP(i).g)).join('')}</span>` : '';
 const LABEL = { done: ['Terminée', 'ok'], active: ['En cours', 'act'], ready: ['Disponible', 'go'], level: ['Niveau trop bas', ''], locked: ['Prérequis', ''], never: ['Pas pour toi', 'no'] };
-const useOf = id => plans.filter(p => p.quests.includes(id)).map(p => p.P.id);
+const useOf = id => { const p = me(), l = (G && G.use.get(id)) || []; return l.filter(i => !p.dofus[i]).sort((a, b) => p.aims.includes(b) - p.aims.includes(a)); };
 const zoneIm = z => db.Z[z] ? 'sug/' + db.Z[z] : '';
 const monIm = m => m && m.g ? 'mon/' + m.g : '';
 const djIm = D => [D.im ? 'sug/' + D.im : '', monIm(db.M[D.b[0]]), zoneIm(D.p && D.p.z), 'ui/key'].filter(Boolean).join('|');
@@ -91,7 +96,7 @@ function objs(id, only) {
   return q.s.map((s, i) => {
     const l = all[i].map(({ o, n, ok }) => {
       const c = !ok && !cur; if (c) cur = true; if (hide && (n - 1 < first - 1 || n - 1 > first + 6)) return '';
-      const m = o.mo && db.M[o.mo], D = m && m.dj && db.D[m.dj[0]]; const more = D ? `Donjon : ${esc(D.n)} (niv. ${D.l})` : m && m.z ? `${esc(m.z.join(', '))}${m.l ? ` · niv. ${m.l[0]}${m.l[1] !== m.l[0] ? '–' + m.l[1] : ''}` : ''}` : c && o.p && o.p.z ? where(o.p) : '';
+      const m = o.mo && db.M[o.mo], D = m && m.dj && db.D[m.dj[0]]; const more = D ? `Donjon : ${esc(D.n)} (niv. ${D.l})` : m && m.z ? `${esc(m.z.join(', '))}${m.l ? ` · niv. ${m.l[0]}${m.l[1] !== m.l[0] ? '–' + m.l[1] : ''}` : ''}` : o.p && (c || o.p.i) ? where(o.p) : '';
       return `<div class="obj ${ok ? 'ok' : ''} ${c ? 'cur' : ''}"><button class="box ${ok ? 'on' : ''}" data-obj="${o.id}" data-of="${id}" aria-label="Cocher l'objectif">${ok ? mi('checkboxActive') : n}</button><span class="op">${objPic(o)}</span><span class="t">${esc(o.n)}${more ? `<span class="sm mut blk">${more}</span>` : ''}</span>${pos(o.p)}</div>`;
     }).join('');
     return (l && q.s.length > 1 ? `<h3 class="stp">${esc(s.n)}</h3>` : '') + (only || !s.d ? '' : `<p class="mut sm txt" style="margin:4px 0 6px">${esc(s.d)}</p>`) + l;
@@ -101,9 +106,9 @@ function objs(id, only) {
 // --- cartes ---------------------------------------------------------------------------
 function questMap(slotName, id) {
   const p = me(), q = db.Q[id], dn = !!p.done[id], pins = []; let n = 0; const started = p.active[id] || q.s.some(s => s.o.some(o => p.obj[o.id]));
-  if (!started && !dn) for (const x of (q.sp || []).slice(0, 3)) if (x.p && x.p.w) pins.push({ ...x.p, c: pins.length ? 'start' : 'start cur', ic: 'ico/exclamationMark', t: esc('Commencer : ' + x.npc), pr: 9, o: 0 });
-  let next = null; const list = []; for (const s of q.s) for (const o of s.o) { n++; if (!p.obj[o.id] || dn) { if (o.p && o.p.w) list.push({ ...o.p, l: n, t: esc(`${n}. ${o.n}`), o: n }); if (!next) next = o; } }
-  list.slice(0, 14).forEach((e, i) => { const c = started && !i && next && next.p && !dn; pins.push({ ...e, c: c ? 'cur' : '', pr: c ? 10 : 5 - i / 10, f: i < 5 ? 1 : 0 }); });
+  if (!started && !dn) for (const x of (q.sp || []).slice(0, 3)) for (const s of spots(x.p)) pins.push({ ...s, c: pins.length ? 'start' : 'start cur', ic: 'ico/exclamationMark', t: esc('Commencer : ' + x.npc), pr: 9, o: 0 });
+  let next = null; const list = []; for (const s of q.s) for (const o of s.o) { n++; if (!p.obj[o.id] || dn) { for (const s of spots(o.p)) list.push({ ...s, l: n, t: esc(`${n}. ${o.n}`), o: n }); if (!next) next = o; } }
+  list.slice(0, 14).forEach((e, i) => { const c = started && e.l === list[0].l && next && next.p && !dn; pins.push({ ...e, c: c ? 'cur' : '', pr: c ? 10 : 5 - i / 10, f: i < 5 ? 1 : 0 }); });
   if (!pins.length) return ''; const ws = [...new Set(pins.map(x => x.w))]; const w = ws.includes(mapW[id]) ? mapW[id] : ws[0]; const l = pins.filter(x => x.w === w), z = l[0].zp;
   if (z && z[3] === w && !dn) l.push({ x: z[1], y: z[2], c: 'zaap', ic: 'ico/zaap', t: esc('Zaap ' + z[0]), pr: 1, o: -1 });
   return { slot: slotName, w, pins: l, path: true, key: `${id}:${w}:${pins[0].t}`, chips: ws.length > 1 ? ws.map(i => `<button data-mw="${id}:${i}" class="${i === w ? 'on' : ''}">${esc(db.W[i].n)}</button>`).join('') : '' };
@@ -120,9 +125,9 @@ function almanax() {
   const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Paris' })); const k = `${d.getDate()}/${d.getMonth() + 1}`; const a = db.X[k + '/' + d.getFullYear()] || db.X[k]; if (!a) return '';
   return `<section class="pan">${band('Almanax du jour')}<div class="alm">${im('alm/' + a.g + '|ui/calendar')}<div><b>${esc(a.n)}</b><p class="sm mut">${esc(a.d)}</p></div></div>${a.it ? `<div class="row off">${slot(db.I[a.it].g, a.q)}<span class="sm">${a.q} × ${esc(db.I[a.it].n)}<span class="mut blk">Offrande à ${esc(a.npc)}</span></span></div>` : ''}</section>`;
 }
-const djTile = D => `<button class="dj" ${D.p ? `data-go="${D.p.x},${D.p.y}"` : ''} title="${esc(D.n)}${D.p ? `&#10;Copier /travel ${D.p.x},${D.p.y}` : ''}">${im(djIm(D))}<span class="lvb">${D.l}</span><span class="nm">${esc(D.n)}</span><span class="sm mut">${D.p ? `${D.p.x}, ${D.p.y}` : ''}</span></button>`;
+const djTile = D => `<button class="dj" ${D.p && D.p.x !== undefined ? `data-go="${D.p.x},${D.p.y}"` : ''} title="${esc(D.n)}${D.p && D.p.x !== undefined ? `&#10;Copier /travel ${D.p.x},${D.p.y}` : ''}">${im(djIm(D))}<span class="lvb">${D.l}</span><span class="nm">${esc(D.n)}</span><span class="sm mut">${D.p && D.p.x !== undefined ? `${D.p.x}, ${D.p.y}` : ''}</span></button>`;
 function now() {
-  const p = me(), sug = E.suggest(p, plans, { sort: ui.sort });
+  const p = me(), sug = E.suggest(p, plans, { sort: ui.sort, use: G.use });
   const act = Object.keys(p.active).map(Number).filter(i => db.Q[i] && !p.done[i]);
   let f = p.follow && !p.done[p.follow] ? p.follow : act[0] || null; const pick = !f; if (!f && sug.length) f = sug[0].id;
   const q = f && db.Q[f], sp = q && q.sp && q.sp[0], r = q && E.questReward(p, f), span = E.levelSpan(p.level), v = q && span !== Infinity ? r.xp / span : 0;
@@ -136,7 +141,7 @@ function now() {
   if (mini) return `${qm ? mapBox(qm, 'mini') : ''}${card}<button class="btn" data-act="mini" style="width:100%;margin-top:10px">Agrandir</button>`;
   const near = E.dungeonsFor(p).filter((d, i, l) => l.findIndex(x => x.n === d.n) === i); const rt = E.route(p, sug, 6, q && q.c); const n = 8 + ui.more; const dj = near.slice(0, 6);
   const ask = !p.read ? `<section class="ask">${im(headIm(p))}<div class="grow"><b>Couvée peut lire ton personnage toute seule</b><p class="sm">Niveau, quêtes en cours et quêtes terminées, directement dans la fenêtre de Dofus.</p></div><button class="btn pri" data-act="scan">Analyser mon perso</button></section>` : '';
-  return `${ask}<div class="play ${qm ? '' : 'solo'}">${card}${mapBox(qm)}</div>
+  return `${ask}${goalStrip()}<div class="play ${qm ? '' : 'solo'}">${card}${mapBox(qm)}</div>
   ${rt && rt.list.length > 1 ? `<section class="pan">${band('Ton enchaînement', `<span class="sm">${esc(catName(rt.cat))} · environ <b class="xp">${nf(rt.xp)} XP</b>${rt.to > p.level ? ` · niveau <b>${rt.to}</b> à l’arrivée` : ''}</span>`)}<div class="chain">${rt.list.map((s, i) => qtile(s.id, i + 1)).join(`<span class="arw">${mi('chevronRight')}</span>`)}</div></section>` : ''}
   <div class="two"><section class="pan">${band('Quêtes conseillées', `<span class="seg">${[['mix', 'Équilibré'], ['xp', 'XP'], ['dofus', 'Dofus']].map(([k, t]) => `<button data-sort="${k}" class="${ui.sort === k ? 'on' : ''}">${t}</button>`).join('')}</span>`)}
     <div class="ql">${sug.filter(s => s.id !== f).slice(0, n).map(s => qrow(s.id, s)).join('') || '<div class="empty">Rien d’autre à ton niveau.</div>'}</div>${sug.length > n + 1 ? '<button class="btn ghost" data-act="more">Voir plus</button>' : ''}</section>
@@ -147,13 +152,13 @@ function now() {
 // --- écran « Carte » -----------------------------------------------------------------
 function world() {
   const p = me(), L = ui.layer, pins = [];
-  if (L === 'q' || L === 'd') { const use = new Map(plans.flatMap(x => x.quests.map(q => [q, 1]))); for (const s of E.suggest(p, plans, {})) { const a = (db.Q[s.id].sp || [])[0]; if (!a || !a.p || !a.p.w || (L === 'd' && !use.has(s.id))) continue; pins.push({ ...a.p, id: s.id, q: s.id, many: true, ic: 'ico/exclamationMark', c: s.s === 'active' ? 'cur' : use.has(s.id) ? 'gold' : 'go', pr: use.has(s.id) ? 5 : 1, t: esc(`${db.Q[s.id].n} (niv. ${db.Q[s.id].l})`) }); } }
+  if (L === 'q' || L === 'd') { const use = G.use; for (const s of E.suggest(p, plans, { use })) { const a = (db.Q[s.id].sp || [])[0]; if (!a || !a.p || (L === 'd' && !use.has(s.id))) continue; for (const z of spots(a.p)) pins.push({ ...z, id: s.id, q: s.id, many: true, ic: 'ico/exclamationMark', c: s.s === 'active' ? 'cur' : use.has(s.id) ? 'gold' : 'go', pr: use.has(s.id) ? 5 : 1, t: esc(`${db.Q[s.id].n} (niv. ${db.Q[s.id].l})`) }); } }
   if (L === 'j') for (const D of Object.values(db.D)) if (!pins.some(x => x.nm === D.n) && D.p && D.p.w && D.n && D.l <= p.level + 20) pins.push({ ...D.p, ic: 'ico/skull', c: Math.abs(D.l - p.level) <= 12 ? 'red' : 'grey', pr: -Math.abs(D.l - p.level), t: esc(`${D.n} (niv. ${D.l})`), dj: D.id, nm: D.n, many: true });
   for (const [x, y, w, n] of db.T) if (L === 'z' || L !== 'j') pins.push({ x, y, w, ic: 'ico/zaap', c: 'zaap' + (L === 'z' ? '' : ' tiny'), t: esc('Zaap ' + n), pr: -99, f: L === 'z' ? 1 : 0 });
   const cnt = {}; pins.forEach(x => { if (!(x.c || '').includes('tiny')) cnt[x.w] = (cnt[x.w] || 0) + 1; }); const ws = Object.keys(cnt).map(Number).sort((a, b) => cnt[b] - cnt[a]); const w = ws.includes(ui.world) ? ui.world : ws[0] || 1;
   const here = pins.filter(x => x.w === w); const sel = here.filter(x => `${x.x},${x.y}` === ui.cell && !(x.c || '').includes('zaap')); const list = sel.length ? sel : here.filter(x => x.q || x.dj).sort((a, b) => b.pr - a.pr).slice(0, 40);
   jobs.push({ slot: 'world', w, pins: here, key: `${w}:${L}:${p.id}` });
-  return `<div class="wd"><div class="wmap"><div data-map="world"></div><div class="seg lay">${[['q', 'Quêtes', 'exclamationMark'], ['d', 'Pour mes Dofus', 'dofus'], ['j', 'Donjons', 'skull'], ['z', 'Zaaps', 'zaap']].map(([k, t, i]) => `<button data-layer="${k}" class="${L === k ? 'on' : ''}">${mi(i)}${t}</button>`).join('')}</div>${ws.length > 1 ? `<select id="world" aria-label="Monde">${ws.map(i => `<option value="${i}" ${i === w ? 'selected' : ''}>${esc(db.W[i].n)} (${cnt[i]})</option>`).join('')}</select>` : ''}</div>
+  return `<div class="wd"><div class="wmap"><div data-map="world"></div><div class="seg lay">${[['q', 'Quêtes', 'exclamationMark'], ['d', 'Pour un Dofus', 'dofus'], ['j', 'Donjons', 'skull'], ['z', 'Zaaps', 'zaap']].map(([k, t, i]) => `<button data-layer="${k}" class="${L === k ? 'on' : ''}">${mi(i)}${t}</button>`).join('')}</div>${ws.length > 1 ? `<select id="world" aria-label="Monde">${ws.map(i => `<option value="${i}" ${i === w ? 'selected' : ''}>${esc(db.W[i].n)} (${cnt[i]})</option>`).join('')}</select>` : ''}</div>
   <div class="wl pan">${band(sel.length ? `En ${ui.cell.replace(',', ', ')}` : L === 'j' ? 'Donjons proches de ton niveau' : L === 'z' ? 'Zaaps' : 'À prendre ici', sel.length ? '<button class="btn ghost" data-cell="">Tout voir</button>' : '')}
   <div class="ql">${L === 'z' ? here.map(z => `<div class="row zl">${mi('zaap')}<span class="grow">${z.t.replace('Zaap ', '')}</span>${pos(z)}</div>`).join('') : L === 'j' ? `<div class="djs">${list.map(x => djTile(db.D[x.dj])).join('')}</div>` : list.map(x => qrow(x.q)).join('') || '<div class="empty">Aucune quête disponible dans ce monde.</div>'}</div></div></div>`;
 }
@@ -248,7 +253,7 @@ function sheet() {
 function closeSheet() { sheetId = null; sheet(); }
 
 // --- cadre ---------------------------------------------------------------------------------------
-const VIEWS = { now: ['Maintenant', now, 'ui/quest'], map: ['Carte', world, 'ui/map'], dofus: ['Mes Dofus', dofus, 'ui/dofus'], quests: ['Quêtes', quests, 'ui/encyclopedia'], prep: ['Préparer', prep, 'ui/inventory'], settings: ['Réglages', settings, 'ui/guide'] };
+const VIEWS = { now: ['Maintenant', now, 'ui/quest'], goal: ['Objectif', () => goalView(), 'ui/success'], kamas: ['Kamas', () => kamas(), 'ui/ogrines'], map: ['Carte', world, 'ui/map'], dofus: ['Mes Dofus', dofus, 'ui/dofus'], quests: ['Quêtes', quests, 'ui/encyclopedia'], prep: ['Préparer', prep, 'ui/inventory'], settings: ['Réglages', settings, 'ui/guide'] };
 function render() {
   if (!S.profiles.length) return;
   const p = me(), old = $('main'), top = old && old.dataset.v === view + dofusId ? old.scrollTop : 0, foc = document.activeElement && document.activeElement.id, car = foc === 'search' ? document.activeElement.selectionStart : null;
@@ -347,6 +352,7 @@ function onScan(r) {
   if (r.lines && mine) {
     const lv = p.name && Engine.readLevel(r.lines, p.name, breedName(p.breed)); // deux lectures identiques avant de changer le niveau
     if (lv && lv !== p.level && lv === watch.lv) { setLevel(lv); save(); refresh(); render(); toast(`Niveau ${lv}`); } if (lv) watch.lv = lv;
+    const kg = chatKamas(p, r.lines); if (kg) { save(); if (view === 'kamas' && !$('#modal').firstChild && !/INPUT|SELECT/.test((document.activeElement || {}).tagName)) render(); }
     for (const e of M.chat(r.lines)) {
       const id = Engine.choose(E, p, e.ids, e.kind); const k = `${p.id}|${e.kind}|${id}`; if (seen.has(k)) continue; seen.add(k);
       if (e.kind === 'done') { if (!p.done[id]) finish([id], 'one'); }
@@ -361,6 +367,8 @@ async function act(a) {
   const p = me();
   if (a === 'mini') { mini = await api.compact(!mini); if (mini) { view = 'now'; sheetId = null; } render(); }
   else if (a === 'more') { ui.more += 12; render(); }
+  else if (a === 'cats') { ui.moreCats = true; render(); }
+  else if (a === 'renew') { const b4 = JSON.stringify(p.k); renew(); save(); render(); toast('Abonnement renouvelé d’un mois.', 'Annuler', () => { p.k = JSON.parse(b4); save(); render(); }); }
   else if (a === 'back') { dofusId = null; render(); }
   else if (a === 'close') closeSheet();
   else if (a === 'scan' || a === 'welcome') welcome();
@@ -377,6 +385,9 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t || !db) return; const d = t.dataset, p = me();
   if (t.dataset.i !== undefined && t.closest('.pins')) { const pin = maps.world && maps.world.el.contains(t) && maps.world.pins[t.dataset.i]; if (pin && pin.many) { ui.cell = `${pin.x},${pin.y}`; render(); if (pin.all.length === 1 && pin.q) { sheetId = pin.q; sheet(); } return; } }
   if (d.layer) { ui.layer = d.layer; ui.cell = ''; return render(); }
+  if (d.kit) { ui.kit = +d.kit; ui.kq = ''; render(); const b = $('#book'); if (b) b.scrollIntoView({ block: 'nearest' }); return; }
+  if (d.goal) { if (d.goal === 'free') { if (p.mine && p.mine.length) p.aims = p.mine; } else if (p.goal === 'free') p.mine = p.aims.slice(); p.goal = d.goal; save(); refresh(); return render(); }
+  if (d.cat) { ui.cat = d.cat; ui.show = 'open'; ui.q = ''; ui.more = 0; view = 'quests'; dofusId = null; return render(); }
   if (d.cell !== undefined) { ui.cell = d.cell; return render(); }
   if (d.mw) { const [a, b] = d.mw.split(':'); mapW[a] = +b; return render(); }
   if (d.way) { ui.way = d.way; return render(); }
@@ -398,7 +409,7 @@ document.addEventListener('click', e => {
   if (d.sort) { ui.sort = d.sort; return render(); }
   if (d.show) { ui.show = d.show; ui.more = 0; return render(); }
   if (d.lv) { setLevel(p.level + +d.lv); save(); refresh(); return render(); }
-  if (d.aim) { const i = +d.aim; p.aims = p.aims.includes(i) ? p.aims.filter(x => x !== i) : [...p.aims, i]; save(); refresh(); return render(); }
+  if (d.aim) { const i = +d.aim; p.goal = 'free'; p.aims = p.aims.includes(i) ? p.aims.filter(x => x !== i) : [...p.aims, i]; save(); refresh(); return render(); }
   if (d.own) { const i = +d.own; if (p.dofus[i]) delete p.dofus[i]; else { p.dofus[i] = 1; p.aims = p.aims.filter(x => x !== i); } save(); refresh(); return render(); }
   if (d.aobj) { if (p.obj[d.aobj]) delete p.obj[d.aobj]; else p.obj[d.aobj] = 1; save(); refresh(); return render(); }
   if (d.edit) return editProfile(S.profiles.find(x => x.id === d.edit));
@@ -414,12 +425,13 @@ document.addEventListener('change', e => {
   else if (t.id === 'follow') p.follow = +t.value;
   else if (t.id === 'auto') { S.settings.auto = t.checked; api.save(S); idle(); }
   else if (t.id === 'zone') { S.settings.zone = t.checked ? 'all' : 'chat'; }
+  else if (kamasChange(t, p)) { /* noté */ }
   else if (t.dataset.bag) { const n = Math.max(0, +t.value | 0); if (n) p.bag[t.dataset.bag] = n; else delete p.bag[t.dataset.bag]; }
   else return;
   save(); refresh(); render();
 });
 let sT = null;
-document.addEventListener('input', e => { if (e.target.id === 'search') { ui.q = e.target.value; ui.more = 0; clearTimeout(sT); sT = setTimeout(render, 120); } });
+document.addEventListener('input', e => { if (e.target.id === 'search') { ui.q = e.target.value; ui.more = 0; clearTimeout(sT); sT = setTimeout(render, 120); } else if (e.target.id === 'kq') { ui.kq = e.target.value; $('#khits').innerHTML = khits(); Icons.scan($('#khits')); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if ($('#modal').firstChild) { if (S.profiles.length || scan) act('cancel'); } else if (sheetId) closeSheet(); } });
 
 (async () => {
